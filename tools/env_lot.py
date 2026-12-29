@@ -29,9 +29,9 @@ def section(w, b, t, floor):
             (.885*w, b+.025), ((.74-.09*q)*w, b+h*(.62+.25*q)), (.52*w, b+h*(.87+.10*q)), (.28*w, b+h*.985), (0, t)]
 
 def glass_mask(c, name):
-    """Which part of a body is window (R), black trim or shut line (G), lamp (B). u runs along the section, v along the car."""
+    """Which part of a body is window (R), black trim or shut line (G), lamp (B), chrome or reflector (A). u runs along the section, v along the car."""
     L = c["st"][-1][0]; w, h = 96*SPREAD+1, int(L*250)
-    out = np.zeros((h, w, 4), np.float32); out[..., 3] = 1
+    out = np.zeros((h, w, 4), np.float32)
     def fill(ch, u0, u1, v0, v1, r=.02, slant=0):         # one section step is about 35 cm
         m = .02+abs(slant)*(u1-u0); i0, i1 = max(int((v0-m)/L*h), 0), min(int((v1+m)/L*h)+2, h); j0, j1 = max(int((u0-.05)*96), 0), min(int((u1+.05)*96)+2, w)
         V, U = np.mgrid[i0:i1, j0:j1].astype(np.float32); U /= 96; v = V/h*L-slant*(U-u0)
@@ -42,13 +42,17 @@ def glass_mask(c, name):
     fill(1, 6.97, 7.96, s0-.05, s1+.05, .06); fill(1, 8.10, 12, w0-.04, w1+.03, .06); fill(1, 8.12, 12, r0-.03, r1+.03, .06)
     fill(0, 8.2, 12, w0, w1, .05); fill(0, 8.24, 12, r0, r1, .05)
     for a, b in ((s0, d1-.045), (d1+.045, d2-.02), (d2+.02, s1)): fill(0, 7.06, 7.88, a, b, .03)
-    for d in (d0, d1, d2): fill(1, 2.3, 7, d-.004, d+.004, 0, .02)
+    for d in (d0, d1, d2): fill(1, 2.3, 7, d-.006, d+.006, 0, .02)
     fill(1, 2.28, 2.32, d0, d2, 0); fill(1, 0, 1.95, 0, L, 0)
     fill(1, 7.1, 12, w0-.22, w0-.212, 0); fill(1, 7.08, 7.105, .35, w0-.21, 0)                                       # bonnet
     if c["deck"] < L: fill(1, 7.1, 12, c["deck"], c["deck"]+.008, 0); fill(1, 7.08, 7.105, c["deck"], L-.12, 0)       # boot
-    for d in (d1-.30, d2-.24): fill(1, 5.32, 5.40, d, d+.17, .012)                                                   # handles
-    fill(2, 4.55, 6.25, .02, .44, .05, .05); fill(2, 4.6, 6.3, L-.42, L-.01, .05, -.05)
-    im = bpy.data.images.new(name+" mask", w, h, float_buffer=False); im.colorspace_settings.name = "Non-Color"
+    for d in (d1-.30, d2-.24): fill(1, 5.22, 5.46, d-.02, d+.19, .03); fill(3, 5.33, 5.41, d, d+.17, .012)                     # handles over a recess
+    fill(3, 6.90, 6.99, s0-.08, s1+.08, .01)                                                                          # bright strip under the windows
+    fill(1, 4.45, 6.35, .0, .47, .05, .05); fill(2, 4.6, 6.2, .03, .43, .05, .05)                                    # head lamps: two reflectors and a light bar
+    fill(3, 5.05, 5.75, .07, .17, .05, .05); fill(3, 5.05, 5.75, .21, .31, .05, .05); fill(3, 4.68, 4.78, .05, .40, .01, .05)
+    fill(1, 4.5, 6.4, L-.45, L, .05, -.05); fill(2, 4.6, 6.3, L-.43, L-.01, .05, -.05); fill(3, 5.05, 5.35, L-.36, L-.06, .02, -.05)
+    if c["deck"] > L: fill(1, 7.25, 7.29, r1, L, 0); fill(1, 6.45, 12, L-.10, L-.09, 0)                             # tailgate
+    im = bpy.data.images.new(name+" mask", w, h, float_buffer=False); im.colorspace_settings.name = "Non-Color"; im.alpha_mode = "CHANNEL_PACKED"
     im.pixels.foreach_set(out.ravel()); im.pack(); return im
 
 def loft(c):
@@ -119,10 +123,11 @@ def build(api):
                 if hasattr(v, "is_output"): lk(v, q)
                 else: q.default_value = v
             return next(o for o in x.outputs if o.type == ("RGBA" if kind == "RGBA" else "VALUE"))
-        lamp = mixed(back.outputs[0], (.30, .31, .33, 1), (.28, .008, .006, 1))
-        col = mixed(s.outputs[2], new("ShaderNodeObjectInfo").outputs["Color"], lamp)
-        lk(mixed(s.outputs[0], mixed(s.outputs[1], col, (.008, .008, .009, 1)), (.006, .007, .008, 1)), b["Base Color"])
-        lk(mixed(s.outputs[0], mixed(s.outputs[1], .35, 0., "FLOAT"), 0., "FLOAT"), b["Metallic"])
+        lamp = mixed(t.outputs["Alpha"], mixed(back.outputs[0], (.05, .052, .056, 1), (.42, .010, .007, 1)), mixed(back.outputs[0], (.75, .76, .78, 1), (.55, .30, .28, 1)))
+        col = new("ShaderNodeObjectInfo").outputs["Color"]
+        body = mixed(s.outputs[2], mixed(s.outputs[1], col, (.008, .008, .009, 1)), lamp); bright = mixed(s.outputs[2], (.62, .63, .65, 1), lamp)
+        lk(mixed(s.outputs[0], mixed(t.outputs["Alpha"], body, bright), (.006, .007, .008, 1)), b["Base Color"])
+        lk(mixed(s.outputs[0], mixed(t.outputs["Alpha"], mixed(s.outputs[1], .35, 0., "FLOAT"), 1., "FLOAT"), 0., "FLOAT"), b["Metallic"])
         lk(mixed(s.outputs[0], mixed(s.outputs[2], .32, .12, "FLOAT"), .08, "FLOAT"), b["Roughness"]); lk(mixed(s.outputs[0], 1., .0, "FLOAT"), b["Coat Weight"]); return m
 
     def make_wheel(name, R):
@@ -160,6 +165,7 @@ def build(api):
         slats = [((0, .002, z), (.98, .05, .012)) for z in np.linspace(hi-.17, hi-.045, 5)]
         bits = [many(name+" grille", [((0, .012, hi-.105), (1.02, .05, .16)), ((0, .02, z0+.19), (1.2, .05, .11)), ((0, L-.02, z0+.17), (1.25, .06, .16))], black, .02),
                 many(name+" slats", slats, steel), many(name+" plates", [((0, -.02, z0+.27), (.52, .012, .11)), ((0, L+.008, hi+.08 if name != "sedan" else .66), (.52, .012, .11))], plate, .004)]
+        if name != "sedan": bits.append(many(name+" garnish", [((0, L-.005, hi+.17), (.66, .03, .035))], steel, .008))
         mir_y, mir_z = c["side"][0]+.08, c["st"][7][2]+.09
         mirrors = many(name+" mirrors", [((s*1.0, mir_y, mir_z), (.19, .11, .13)) for s in (-1, 1)], m, .045); mirrors.data.uv_layers.new(name="uv").data.foreach_set("uv", np.tile([.17, .5], 48).astype(np.float32))
         bits.append(many(name+" mirror arms", [((s*.89, mir_y, mir_z-.055), (.14, .05, .03)) for s in (-1, 1)], black, .01))
@@ -292,6 +298,45 @@ def build(api):
         for i, v in zip((1, 2, 3, 4), (r*.85, r*1.6, k, 0)): m.inputs[i].default_value = v
         dirt = g.math_node("ADD", dirt, m.outputs[0])
     s = new("ShaderNodeVectorMath"); s.operation = "SCALE"; lk(clean, s.inputs[0]); lk(g.math_node("SUBTRACT", 1, dirt), s.inputs["Scale"]); lk(s.outputs[0], target)
+
+    # Puddles in shallow hollows: x, y, radius across and along, turn, placed for what they mirror (an object h high shows at 3.2/(3.2+h) of its distance). Clear of the rear tyres' burnout and of the strip the page continues from.
+    # Water mirrors through a ray portal, because the reflected ray then still counts as the camera's: it meets the sky, skyline
+    # and lamps exactly as the camera sees them, not the brighter set the car's paint is given.
+    PUDDLES = ((8.2, 5.7, 2.9, .75, -.25),      # along the gutter to the drain; from the opening camera: path light and hatch
+               (4.1, 2.1, .62, 2.0, -.25),       # the hatch's bright sill, warm trees and lamp post; from above: the lamp itself
+               (-2.1, -.5, .70, 1.75, .45),   # tail lamp and the CLS's side
+               (-1.05, -2.55, 1.35, .60, -.15),  # bumper lights
+               (-2.35, 6.1, .55, 1.9, .12))     # head lamps on the way in
+    mn = g.math_node; low = -9.
+    def ripple(scale, detail):
+        n = new("ShaderNodeTexNoise"); n.inputs["Scale"].default_value = scale; n.inputs["Detail"].default_value = detail; lk(g.pos, n.inputs["Vector"]); return n
+    for x, y, rx, ry, turn in PUDDLES:
+        q = [mn("ADD", mn("MULTIPLY", mn("SUBTRACT", g.X_, x), a/k), mn("MULTIPLY", mn("SUBTRACT", g.Y_, y), b/k)) for a, b, k in ((cos(turn), sin(turn), rx), (-sin(turn), cos(turn), ry))]
+        low = mn("MAXIMUM", low, mn("SUBTRACT", 1, mn("SQRT", mn("ADD", mn("MULTIPLY", q[0], q[0]), mn("MULTIPLY", q[1], q[1])), 0)))
+    shape = mn("ADD", mn("MULTIPLY", mn("SUBTRACT", ripple(1.7, 4).outputs[0], .5), 1.3), mn("MULTIPLY", mn("SUBTRACT", ripple(60, 2).outputs[0], .5), .16))      # hollows, then single stones
+    depth = mn("ADD", low, shape)
+    def step(lo, hi):
+        m = new("ShaderNodeMapRange"); m.interpolation_type = "SMOOTHSTEP"; lk(depth, m.inputs[0]); m.inputs[1].default_value, m.inputs[2].default_value = lo, hi; return m.outputs[0]
+    inside = mn("MULTIPLY", mn("GREATER_THAN", low, -1.4), mn("GREATER_THAN", g.Y_, -4.1))
+    water, damp = mn("MULTIPLY", step(.08, .13), inside), mn("MULTIPLY", step(-.10, .10), inside)
+    wet = new("ShaderNodeVectorMath"); wet.operation = "SCALE"; lk(s.outputs[0], wet.inputs[0]); lk(mn("SUBTRACT", 1, mn("ADD", mn("MULTIPLY", damp, .18), mn("ADD", mn("MULTIPLY", water, .22), mn("MULTIPLY", mn("MULTIPLY", step(.10, .7), inside), .10)))), wet.inputs["Scale"]); lk(wet.outputs[0], target)
+    # A slow swell, plus a new random tilt for every camera sample: that is roughness, which the portal lacks. At a low angle it
+    # draws a lamp out into one soft upright streak.
+    tilt = new("ShaderNodeVectorMath"); tilt.operation = "MULTIPLY_ADD"; lk(ripple(1.5, 0).outputs["Color"], tilt.inputs[0]); tilt.inputs[1].default_value = (.012, .012, 0); tilt.inputs[2].default_value = (-.006, -.006, 1)
+    for k in (7919., 5231.):               # two of them, so the streak thins out towards its ends
+        far_ = new("ShaderNodeVectorMath"); far_.operation = "SCALE"; far_.inputs["Scale"].default_value = k; lk(g.pos, far_.inputs[0])
+        dice = new("ShaderNodeTexWhiteNoise"); lk(far_.outputs[0], dice.inputs["Vector"]); more = new("ShaderNodeVectorMath"); more.operation = "MULTIPLY_ADD"
+        lk(dice.outputs["Color"], more.inputs[0]); more.inputs[1].default_value = (.012, .012, 0); more.inputs[2].default_value = (-.006, -.006, 0)
+        both_ = new("ShaderNodeVectorMath"); lk(tilt.outputs[0], both_.inputs[0]); lk(more.outputs[0], both_.inputs[1]); tilt = both_
+    flat = new("ShaderNodeVectorMath"); flat.operation = "NORMALIZE"; lk(tilt.outputs[0], flat.inputs[0])
+    ray = new("ShaderNodeVectorMath"); ray.operation = "SCALE"; ray.inputs["Scale"].default_value = -1; lk(new("ShaderNodeNewGeometry").outputs["Incoming"], ray.inputs[0])
+    away = new("ShaderNodeVectorMath"); away.operation = "REFLECT"; lk(ray.outputs[0], away.inputs[0]); lk(flat.outputs[0], away.inputs[1])
+    above = new("ShaderNodeVectorMath"); lk(g.pos, above.inputs[0]); above.inputs[1].default_value = (0, 0, .0005)
+    mirror = new("ShaderNodeBsdfRayPortal"); lk(above.outputs[0], mirror.inputs["Position"]); lk(away.outputs[0], mirror.inputs["Direction"])
+    fres = new("ShaderNodeFresnel"); fres.inputs["IOR"].default_value = 1.6      # water is 1.33; the lot is lit brighter than a real night, so the mirror is helped to keep up
+    see = new("ShaderNodeSeparateXYZ"); lk(new("ShaderNodeNewGeometry").outputs["Incoming"], see.inputs[0]); steep = see.outputs[2]      # from above the lamp may only glow
+    out = next(n for n in g.ground.node_tree.nodes if n.type == "OUTPUT_MATERIAL").inputs["Surface"]; dry = out.links[0].from_socket
+    both = new("ShaderNodeMixShader"); lk(mn("MULTIPLY", mn("MULTIPLY", water, fres.outputs[0]), mn("SUBTRACT", 1, mn("MULTIPLY", mn("MULTIPLY", steep, steep), .8))), both.inputs[0]); lk(dry, both.inputs[1]); lk(mirror.outputs[0], both.inputs[2]); lk(both.outputs[0], out)
 
     bpy.context.view_layer.update()
     for o in set(bpy.data.objects)-before:                                        # the ways the CLS drives, and the strip the page continues from, stay clear

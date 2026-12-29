@@ -125,16 +125,7 @@ cam = bpy.data.objects.new("cam", bpy.data.cameras.new("cam")); sc.collection.ob
 cam.data.sensor_fit, cam.data.sensor_height, cam.data.lens = "VERTICAL", 20.25, 50; cam.data.clip_end = 3000; sc.camera = cam
 cam.data.dof.use_dof = True; cam.data.dof.aperture_fstop = 1.2      # softens the far background; everything near the car stays sharp
 
-# Lamps that light the road: two dipped beams, and the red glow behind the car.
-for s in (-1, 1):
-    b = bpy.data.lights.new("beam", "SPOT"); b.energy = 260; b.spot_size = radians(62); b.spot_blend = 1; b.shadow_soft_size = .06; b.color = (.93, .96, 1)
-    o = bpy.data.objects.new("beam", b); sc.collection.objects.link(o); o.parent = body; o.location = Vector((s*.68, -.98, .66))-PIVOT
-    o.rotation_euler = Vector((s*.06, -1, -.13)).to_track_quat("-Z", "Z").to_euler()
-glows = []
-for s in (-1, 1):
-    b = bpy.data.lights.new("brake glow", "AREA"); b.size = .3; b.color = (1, .03, .015); glows.append(b)
-    o = bpy.data.objects.new("brake glow", b); sc.collection.objects.link(o); o.parent = body; o.location = Vector((s*.72, WHEELBASE+1.22, .82))-PIVOT
-    o.rotation_euler = Vector((s*.25, 1, -.35)).to_track_quat("-Z", "Z").to_euler(); o.visible_camera = o.visible_glossy = False
+glows = []                             # the red light behind the car, keyed below; car_look.py makes these and the head lamps
 
 def ease(x): x = min(max(x, 0), 1); return x*x*x*(x*(6*x-15)+10)
 def mix(a, b, t): return a + (b-a)*t
@@ -305,7 +296,7 @@ SMOKE_DENSITY = 16
 
 # Each of these adds its own part of the scene through build(api), where api is this file's names. MODULES=a,b limits them.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); sys.dont_write_bytecode = True
-for name in os.environ.get("MODULES", "car_look,env_far,env_lot,env_trees,smoke_look").split(","):
+for name in os.environ.get("MODULES", "car_look,env_far,env_lot,env_trees,smoke_look,env_air").split(","):
     if os.path.exists(os.path.join(sys.path[0], name+".py")): __import__(name).build(globals())
 
 # Everything is keyed on every frame, so burnout.blend plays exactly what gets rendered.

@@ -37,6 +37,7 @@ def foliage(mat, name, ramp, translucent=.55):
     while len(e) < len(ramp): e.new(.5)
     for el, (p, c) in zip(e, ramp): el.position = p; el.color = (*c, 1)
     b = nt.nodes["Principled BSDF"]; link(cr.outputs[0], b.inputs["Base Color"]); b.inputs["Emission Strength"].default_value = 0
+    b.inputs["Specular IOR Level"].default_value = 0        # one of the strips that shape the car hangs inside a crown and turned it white
     t = new("ShaderNodeBsdfTranslucent"); link(cr.outputs[0], t.inputs[0])
     mx = new("ShaderNodeMixShader"); mx.inputs[0].default_value = translucent; link(b.outputs[0], mx.inputs[1]); link(t.outputs[0], mx.inputs[2])
     link(mx.outputs[0], next(n for n in nt.nodes if n.type == "OUTPUT_MATERIAL").inputs[0]); return m
@@ -66,15 +67,15 @@ def tree(name, seed, mats, stems, height, crown, spread, droop, leaves):
             u = start+(1-start)*(c+rng.uniform(0, .9))/kids; k = min(int(u*n), n-1); at = pts[k]+(pts[k+1]-pts[k])*(u*n-k)
             a = c*2.4+rng.uniform(-.5, .5); side = unit(np.cross(dirs[k], [np.cos(a), np.sin(a), .1]))
             out = unit(dirs[k]*(.45, .6, .7)[level]+side)
-            size = (spread*(1.05-.75*max(u-start, 0)/(1-start)), length*.5*(1.1-.5*u), length*.55)[level]*rng.uniform(.75, 1.15)
+            size = (spread*(1.05-.55*max(u-start, 0)/(1-start)), length*.5*(1.1-.5*u), length*.55)[level]*rng.uniform(.75, 1.15)
             todo.append((at, out, size, max(r[k]*.5, .004), level+1))
     wood = np.concatenate(V); wf = np.concatenate(F)
-    pick = rng.integers(len(twigs), size=leaves); P = np.empty((leaves, 3))
+    reach = np.array([np.linalg.norm(t[0][-1]-t[0][0]) for t in twigs]); pick = rng.choice(len(twigs), leaves, p=reach/reach.sum()); P = np.empty((leaves, 3))
     for i, w in enumerate(pick):
         pts = twigs[w][0]; u = rng.uniform(.15, 1)*(len(pts)-1); k = min(int(u), len(pts)-2); P[i] = pts[k]+(pts[k+1]-pts[k])*(u-k)
-    P += rng.normal(size=P.shape)*.055; P[:, 2] = np.maximum(P[:, 2], .35)
+    P += rng.normal(size=P.shape)*.10; P[:, 2] = np.maximum(P[:, 2], .35)
     normal = unit(rng.normal(size=P.shape)*.75+[0, 0, .8])
-    LV, LF = leaf_cards(P, normal, .115, rng)
+    LV, LF = leaf_cards(P, normal, .105, rng)
     patch = rng.uniform(size=len(twigs))[pick]*.5+rng.uniform(size=leaves)*.5       # neighbours turn colour together
     LF = np.concatenate([LF, LF[:, :1]], 1)                                         # placeholder corner, split off below
     return np_mesh(name+" wood", wood, wf, [mats[0]], smooth=True), np_mesh(name+" leaves", LV, LF[:, :3], [mats[1]], np.repeat(patch, 4))
@@ -85,36 +86,52 @@ def fallen_leaf():
     rim = np.stack([r*np.cos(a), r*np.sin(a), .55*r**2+.05*np.sin(3*a)], 1)
     return np.concatenate([[[0, 0, 0]], rim]), np.array([[0, i+1, (i+1) % 12+1] for i in range(12)])
 
-def blow(api, x, y, yaw0, rng):
+def surface(api, x0=-16, x1=24, y0=-5, y1=16, cell=.1):
+    """Height of whatever stands on the lot (parked cars, posts, kerbs, puddles) as a lookup, without the CLS."""
+    bpy, sc, car = api["bpy"], api["sc"], api["car"]; car.location.y = 200; bpy.context.view_layer.update(); dg = bpy.context.evaluated_depsgraph_get()
+    X, Y = np.arange(x0, x1, cell)+cell/2, np.arange(y0, y1, cell)+cell/2; H = np.zeros((len(X), len(Y)))
+    for i, x in enumerate(X):
+        for j, y in enumerate(Y):
+            hit = sc.ray_cast(dg, (x, y, 1.9), (0, 0, -1), distance=2.5)
+            if hit[0]: H[i, j] = max(hit[1].z, 0)
+    car.location.y = 0
+    planted = (Y[None] > VERGE_Y) & (np.abs(X)[:, None] > GATE) | (X[:, None] > VERGE_X) & (Y[None] > 1); H[planted] = np.maximum(H[planted], SOIL+.05)
+    return lambda x, y: H[np.clip(((x-x0)/cell).astype(int), 0, len(X)-1), np.clip(((y-y0)/cell).astype(int), 0, len(Y)-1)]
+
+def blow(api, x, y, yaw0, rng, height):
     """Leaves carried by the air the car moves. Returns positions and rotations for every frame, (frames, leaves, 3)."""
     pose, contact, ease, FPS, N, INTRO, SPIN, LAUNCH = (api[k] for k in ("pose", "contact", "ease", "FPS", "N", "INTRO", "SPIN", "LAUNCH"))
     n, SUB = len(x), 3; dt = 1/FPS/SUB
-    p = np.stack([x, y, np.zeros(n)], 1); v = np.zeros((n, 3)); flip = np.zeros(n); yaw = yaw0.copy(); tilt = np.zeros(n)
-    grip, spin, ph = rng.uniform(1.6, 4.2, n), rng.choice([-1, 1], n)*rng.uniform(5, 13, n), rng.uniform(0, 2*pi, (n, 3))
+    p = np.stack([x, y, height(x, y)], 1); v = np.zeros((n, 3)); flip = np.zeros(n); yaw = yaw0.copy(); tilt = np.zeros(n)
+    grip, spin, ph, heavy = rng.uniform(1.6, 4.2, n), rng.choice([-1, 1], n)*rng.uniform(5, 13, n), rng.uniform(0, 2*pi, (n, 3)), rng.uniform(.6, 1.1, n)[:, None]
     POS, ROT = [], []
     for f in range(-INTRO, N):
         for s in range(SUB):
             g = f-1+(s+1)/SUB; cy = pose(g)[0]; speed = max(0, pose(g-.5)[0]-pose(g+.5)[0])*FPS
-            X, Y, Z = p[:, 0], p[:, 1]-cy, p[:, 2]; side = np.sign(X)+(X == 0); low = np.exp(-Z/1.4); t = g/FPS
+            floor = height(p[:, 0], p[:, 1]); X, Y, Z = p[:, 0], p[:, 1]-cy, p[:, 2]-floor; side = np.sign(X)+(X == 0); low = np.exp(-Z/1.4); t = g/FPS
             w = np.zeros((n, 3))
             bow = speed*np.exp(-((Y+.7)/.9)**2-((np.abs(X)-.95)/.65)**2)*low
             wake = speed*np.exp(-np.maximum(Y-3.7, 0)/4.5)*(Y > 3.3)*np.exp(-(X/1.7)**2)*low
-            w[:, 0] += side*(bow*.6+wake*.16); w[:, 2] += bow*.22+wake*.36; w[:, 1] -= wake*.5
+            w[:, 0] += side*(bow*.6+wake*.16); w[:, 2] += bow*.3+wake*.5; w[:, 1] -= wake*.5
             under = speed*((Y > -.8) & (Y < 3.7) & (np.abs(X) < .95)); w[:, 1] -= .3*under
-            jet = 17*ease((g-SPIN)/18)*(.24+.76*ease((g-LAUNCH+4)/9))*(1-ease((g-LAUNCH-10)/16))   # rear tyres throw air backwards
+            high, lift = np.exp(-Z/2.4), 1-ease((g-LAUNCH-8)/12); burn, go = ease((g-SPIN)/18), ease((g-LAUNCH+4)/9); jet = 17*burn*(.17+.5*go)*(1-ease((g-LAUNCH-10)/16))   # rear tyres throw air backwards
+            roll = burn*(1.5+4.5*go)*(1-ease((g-LAUNCH-12)/24))         # and it curls round to the sides, back towards the car
             for sd in (-1, 1):
                 c = contact(g, sd); dx, dy = p[:, 0]-c.x, p[:, 1]-c.y
-                j = jet*np.exp(-(dx/(.6+.42*np.maximum(dy, 0)))**2-np.maximum(dy, 0)/3.4)*(dy > -.3)*low
-                w[:, 1] += j; w[:, 0] += j*(sd*.3+dx*.35); w[:, 2] += j*.3
-            w *= 1-ease((g-N+32)/12)                                  # still air for the last frame
+                j = jet*np.exp(-(dx/(.6+.42*np.maximum(dy, 0)))**2-np.maximum(dy, 0)/3.4)*(dy > -.3)*high
+                w[:, 1] += j; w[:, 0] += j*(sd*(.42+.25*go)+dx*.35); w[:, 2] += j*(.5+.8*go)*lift
+                c = contact(min(g, LAUNCH), sd); dx, dy = p[:, 0]-c.x-sd*(1.5+.8*go)-.3, p[:, 1]-c.y-1.9-sd*.5; q = np.hypot(dx, dy)/(1.7+.5*go-sd*.25); j = roll*(1+sd*.2)*np.exp(.5-.5*q*q)*high
+                w[:, 0] += sd*j*dy/1.7; w[:, 1] -= sd*j*dx/1.7; w[:, 0] += sd*j*.25; w[:, 2] += j*(.5+.9*go)*lift*np.minimum(q, 1)
+            w *= 1-ease((g-N+44)/14)                                  # still air for the last frame
             gust = np.linalg.norm(w, axis=1)                          # eddies as strong as the air that makes them
             for i in range(3): w[:, i] += gust*(.5, .5, .3)[i]*np.sin(ph[:, i]+t*(9+3*i)+2.1*p[:, (i+1) % 3])
             air = (Z > .004) | (gust > grip)
-            v += np.where(air[:, None], (w-v-[0, 0, 1.25])*dt/np.array([.13, .13, .10]), -v*min(1, dt/.05))
-            p += v*dt
-            down = p[:, 2] <= 0; p[down, 2] = 0; v[down, 2] = np.maximum(v[down, 2], 0); v[down, :2] *= .8
+            v += np.where(air[:, None], (w*heavy-v-[0, 0, 1.9+1.6*ease((g-N+50)/18)])*dt/np.array([.13, .13, .10]), -v*min(1, dt/.05))
+            step = p+v*dt; there = height(step[:, 0], step[:, 1]); wall = there > np.maximum(step[:, 2], floor)+.07
+            step[wall, :2] = p[wall, :2]; v[wall, :2] *= -.25; floor = np.where(wall, floor, there); p = step              # stopped by whatever stands there
+            down = p[:, 2] <= floor; p[down, 2] = floor[down]; v[down, 2] = np.maximum(v[down, 2], 0); v[down, :2] *= .8
             inside = (np.abs(X) < 1.0) & (Y > -.9) & (Y < 3.8); p[inside, 2] = np.minimum(p[inside, 2], .1)   # goes under the car, not through it
-            fly = np.clip(p[:, 2]/.12, 0, 1); flip += spin*fly*dt; yaw += spin*.5*fly*dt
+            fly = np.clip((p[:, 2]-floor)/.12, 0, 1); flip += spin*fly*dt; yaw += spin*.5*fly*dt
             flip += (np.round(flip/pi)*pi-flip)*(1-fly)*.3; tilt += (.6*np.sin(ph[:, 0]+t*7)*fly-tilt)*.3
         POS.append(p.copy()); ROT.append(np.stack([flip, tilt, yaw], 1))
     return np.array(POS), np.array(ROT)
@@ -136,19 +153,21 @@ def key(objects, POS, ROT, first):
             fc.keyframe_points.foreach_set("interpolation", np.ones(len(fr), np.int32)); fc.update()      # 1 is linear
 
 def build(api):
-    sc, mat, mesh, box, N, INTRO = (api[k] for k in ("sc", "mat", "mesh", "box", "N", "INTRO")); rng = np.random.default_rng(7)
+    sc, mat, mesh, box, N, INTRO = (api[k] for k in ("sc", "mat", "mesh", "box", "N", "INTRO")); rng = np.random.default_rng(7); height = surface(api)
     def put(me, loc, turn=0, size=1, flip=1):
         o = bpy.data.objects.new(me.name, me); sc.collection.objects.link(o); o.location = loc; o.rotation_euler.z = turn; o.scale = (size*flip, size, size); return o
-    bark = mat("bark", (.055, .045, .038), .9)
+    bark = mat("bark", (.055, .045, .038), .9); bark.node_tree.nodes["Principled BSDF"].inputs["Specular IOR Level"].default_value = 0
     autumn = foliage(mat, "autumn leaves", [(.0, (.045, .075, .02)), (.45, (.12, .12, .022)), (.75, (.26, .13, .02)), (1, (.32, .085, .018))])
     green = foliage(mat, "hedge leaves", [(0, (.028, .06, .02)), (1, (.08, .13, .035))], .3)
     grass = foliage(mat, "grass", [(0, (.035, .06, .02)), (.8, (.08, .11, .035)), (1, (.17, .15, .07))], .3)
     soil = mat("soil", (.018, .017, .013), 1)
 
-    kinds = [tree("maple", 3, (bark, autumn), 4, 3.6, .22, 1.9, .10, 13000),
-             tree("rowan", 11, (bark, autumn), 1, 5.0, .26, 2.3, .05, 15000),
-             tree("cherry", 23, (bark, autumn), 2, 4.2, .24, 2.2, .13, 14000)]
-    spots = [(5.6, 10.3, 0, .95), (9.6, 10.6, 1, 1), (13.2, 10.2, 2, 1), (17.3, 8.6, 0, 1.1), (17.8, 4.0, 1, .95), (21.5, 11, 2, 1.15), (-5.9, 10.9, 2, 1.0), (-10.4, 10.7, 1, 1.05), (-15, 11.2, 0, 1.2)]
+    kinds = [tree("maple", 3, (bark, autumn), 4, 3.6, .22, 1.9, .10, 19000),
+             tree("rowan", 11, (bark, autumn), 1, 5.0, .26, 2.3, .05, 22000),
+             tree("cherry", 23, (bark, autumn), 2, 4.2, .24, 2.2, .13, 20000),
+             tree("birch", 31, (bark, autumn), 1, 7.4, .20, 1.7, .09, 22000)]
+    spots = [(5.6, 10.3, 0, .95), (9.6, 10.6, 1, 1), (13.2, 10.2, 2, 1), (17.3, 8.6, 0, 1.1), (17.8, 4.0, 1, .95), (21.5, 11, 2, 1.15), (-5.9, 10.9, 2, 1.0), (-10.4, 10.7, 1, 1.05), (-15, 11.2, 0, 1.2),
+             (6.6, 17.2, 2, .8), (9.0, 20.5, 3, .85), (12.8, 19.2, 1, 1.25), (16.2, 20.5, 3, 1), (20.0, 18.2, 2, 1.45), (24.5, 19.5, 3, .92), (27.5, 14, 1, 1.2)]     # a dark back row, so no sky shows through the front one
     for i, (x, y, k, s) in enumerate(spots):
         turn, a = rng.uniform(0, 2*pi), rng.uniform(0, 2*pi)
         for o in [put(me, (x, y, SOIL-.02), turn, s) for me in kinds[k]]:
@@ -176,24 +195,24 @@ def build(api):
         s = (L*.8, D*.6, HT*.75); box("hedge core", (x, y, HT*.42), s if not turn else (s[1], s[0], s[2]), soil)
 
     # Low lamps behind the trees: rim light, and leaf shadows on the asphalt. They fade out well before the flat strip.
-    for loc, to, power, cone in (((9.5, 15.5, 6.5), (8.2, 10.8, 0), 4200, 62), ((20, 9, 6), (16.4, 7.2, 0), 2600, 60), ((-9, 16, 6.5), (-7.8, 11.4, 0), 1500, 62)):
+    for loc, to, power, cone in (((9.5, 15.5, 6.5), (8.2, 10.8, 0), 4200, 62), ((20, 9, 6), (16.4, 7.2, 0), 1600, 60), ((-9, 16, 6.5), (-7.8, 11.4, 0), 1500, 62)):
         l = bpy.data.lights.new("tree rim", "SPOT"); l.energy = power; l.spot_size = radians(cone); l.spot_blend = 1; l.shadow_soft_size = .12; l.color = (1, .78, .5)
         o = bpy.data.objects.new("tree rim", l); sc.collection.objects.link(o); o.location = loc; o.rotation_euler = (Vector(to)-Vector(loc)).to_track_quat("-Z", "Y").to_euler()
 
     # Fallen leaves: the ones the car's air can reach are separate objects, the rest are one mesh.
-    LV, LF = fallen_leaf(); dead = foliage(mat, "fallen leaves", [(0, (.24, .14, .045)), (.4, (.50, .21, .04)), (.8, (.62, .36, .07)), (1, (.36, .07, .025))], .2)
+    LV, LF = fallen_leaf(); dead = foliage(mat, "fallen leaves", [(0, (.24, .14, .045)), (.4, (.62, .26, .045)), (.8, (.76, .46, .09)), (1, (.44, .08, .028))], .5)
     m = 2400; x = rng.uniform(-15, 22, m); y = 9.15-np.abs(rng.exponential(.55, m))                    # drifted against the kerb
     clump = .5+.5*np.sin(x*1.7+np.sin(x*.6)*2); keep = (rng.uniform(size=m) < .12+.5*clump**2) & (np.abs(x) > GATE-.6); x, y = x[keep], y[keep]
     m = 560; gx = np.concatenate([rng.uniform(-15, 22, m), rng.normal(0, 2.4, 330)]); gy = np.concatenate([9-rng.exponential(3.2, m), rng.uniform(-1.5, 15, 330)])
     patch = lambda x, y: .5+.5*np.sin(x*.9+1.3*np.sin(y*.7)+1)*np.sin(y*.8+1.1*np.sin(x*.5))       # they gather in some places and leave others bare
-    ok = rng.uniform(size=len(gx)) < .12+1.3*patch(gx, gy)**2; gx, gy = np.append(gx[ok], rng.normal(0, 1.7, 90)), np.append(gy[ok], rng.normal(5.6, 1.5, 90))     # the last ones lie where the car stops
+    ok = rng.uniform(size=len(gx)) < .12+1.3*patch(gx, gy)**2; gx, gy = np.append(gx[ok], rng.normal(0, 2.1, 520)), np.append(gy[ok], rng.normal(4.4, 1.9, 520))     # the last ones lie where the car stops
     m = 1300; vx, vy = rng.uniform(-14, 23, m), rng.uniform(VERGE_Y, 12, m); ok = np.abs(vx) > GATE
-    x, y = np.concatenate([x, gx, vx[ok]]), np.concatenate([y, gy, vy[ok]]); ok = (y > LEAF_END+.6) & ~((np.abs(x) < 1.2) & (np.abs(y-.5) < .1)); x, y = x[ok], y[ok]
-    size, yaw = rng.uniform(.075, .135, len(x)), rng.uniform(0, 2*pi, len(x)); near = (np.abs(x) < 4.2) & ((y < VERGE_Y) | (np.abs(x) < GATE-.1))
+    x, y = np.concatenate([x, gx, vx[ok]]), np.concatenate([y, gy, vy[ok]]); ok = (y > LEAF_END+.6) & ((height(x, y) < .1) | (y > VERGE_Y) & (height(x, y) < SOIL+.1)); x, y = x[ok], y[ok]
+    size, yaw = rng.uniform(.11, .215, len(x)), rng.uniform(0, 2*pi, len(x)); near = (np.abs(x) < 5) & ((y < VERGE_Y) | (np.abs(x) < GATE-.1))
     i = ~near; c, s = np.cos(yaw[i])[:, None], np.sin(yaw[i])[:, None]; k = size[i][:, None]
-    V = np.stack([x[i][:, None]+k*(LV[:, 0]*c-LV[:, 1]*s), y[i][:, None]+k*(LV[:, 0]*s+LV[:, 1]*c), np.where(y[i] > VERGE_Y, SOIL+.06, .004)[:, None]+k*LV[:, 2]], -1)
+    V = np.stack([x[i][:, None]+k*(LV[:, 0]*c-LV[:, 1]*s), y[i][:, None]+k*(LV[:, 0]*s+LV[:, 1]*c), (height(x[i], y[i])+.005)[:, None]+k*LV[:, 2]], -1)
     count = i.sum(); put(np_mesh("still leaves", V.reshape(-1, 3), (LF[None]+13*np.arange(count)[:, None, None]).reshape(-1, 3), [dead], np.repeat(rng.uniform(0, 1, count), 13)), (0, 0, 0))
-    POS, ROT = blow(api, x[near], y[near], yaw[near], rng); POS[..., 2] += .006
+    POS, ROT = blow(api, x[near], y[near], yaw[near], rng, height); POS[..., 2] += .006
     good = POS[-1, :, 1] > LEAF_END; size = size[near][good]; POS, ROT = POS[:, good], ROT[:, good]
     for name, a, b in (("parked", INTRO, INTRO+30), ("last", N+INTRO-5, N+INTRO)):
         moving = np.abs(np.diff(POS[a:b], axis=0)).max((0, 2)) > 2e-3

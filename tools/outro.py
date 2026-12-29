@@ -8,13 +8,13 @@ from math import exp, pi, radians, sin
 from mathutils import Matrix, Vector
 
 args = sys.argv[sys.argv.index("--")+1:]
-OUT = os.path.abspath(args[0]); os.makedirs(OUT, exist_ok=True); N = 60
+OUT = os.path.abspath(args[0]); os.makedirs(OUT, exist_ok=True); N = 120
 only = range(N) if len(args) < 2 else [] if args[1] == "none" else [int(x) for x in args[1].split(",")]
 PAGE = [((c/255+.055)/1.055)**2.4 for c in (0x2b, 0x31, 0x3d)]            # page colour, linear
 
 # scene.py wants a first tyre-mark map; a blank one saves computing the real ones.
 tmp = tempfile.mkdtemp(); im = bpy.data.images.new("blank", 8, 8); im.file_format = "PNG"; im.filepath_raw = os.path.join(tmp, "mark_0001.png"); im.save()
-os.environ["MARKS_DIR"] = tmp; os.environ["MODULES"] = "car_look"; os.environ.setdefault("SAMPLES", "56"); save = os.environ.pop("SAVE", None); scale = float(os.environ.pop("PREVIEW", 100))/100
+os.environ["MARKS_DIR"] = tmp; os.environ["MODULES"] = "car_look"; os.environ.setdefault("SAMPLES", "96"); save = os.environ.pop("SAVE", None); scale = float(os.environ.pop("PREVIEW", 100))/100
 sys.argv = sys.argv[:sys.argv.index("--")+1]+[tmp, "none"]
 S = runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)), "scene.py"))
 sc, cam, car, body, wheels, glows, red = (S[k] for k in ("sc", "cam", "car", "body", "wheels", "glows", "red"))
@@ -24,8 +24,6 @@ sc.render.resolution_x, sc.render.resolution_y = round(S["W"]*scale), round(S["H
 mine = {car, body, cam, *body.children_recursive, *car.children_recursive}
 for o in list(sc.objects):
     if o not in mine: bpy.data.objects.remove(o)
-for o in body.children:
-    if o.name.startswith("brake glow"): o.rotation_euler = Vector((0, .75, -1)).to_track_quat("-Z", "Y").to_euler()
 for d in (car, body, cam, *wheels.values(), *glows, red.node_tree): d.animation_data_clear()
 rng = np.random.default_rng(63)
 
@@ -66,13 +64,17 @@ def blend(factor, a, b):
         if isinstance(v, bpy.types.NodeSocket): nt.links.new(v, s)
         else: s.default_value = (*v, 1)
     return next(o for o in n.outputs if o.type == "RGBA")
-grey = nt.nodes.new("ShaderNodeVectorMath"); grey.operation = "SCALE"; grey.inputs[0].default_value = (.026, .032, .04); nt.links.new(stones, grey.inputs["Scale"])
-nt.links.new(blend(white, blend(yellow, grey.outputs[0], (.62, .36, .02)), (.55, .56, .58)), bsdf["Base Color"])
-# Rain sits in the wheel tracks and in shallow patches; the crown between them has dried to a dull sheen.
-stretched = node("ShaderNodeMapping", Vector=pos, Scale=(1, .22, 1)).outputs[0]
-wet = ramp(noise(.9, 5, stretched), .34, .56)
-nt.links.new(math("MULTIPLY_ADD", wet, -.2, math("MULTIPLY_ADD", noise(60), .1, .25)), bsdf["Roughness"])
-bump = node("ShaderNodeBump", Strength=math("MULTIPLY_ADD", wet, -.38, .5), Distance=.006, Height=noise(60, 4)); nt.links.new(bump.outputs[0], bsdf["Normal"])
+grey = nt.nodes.new("ShaderNodeVectorMath"); grey.operation = "SCALE"; grey.inputs[0].default_value = (.010, .0125, .016); nt.links.new(stones, grey.inputs["Scale"])
+# Damp asphalt everywhere: even, finely rough, so a lamp smears into one unbroken vertical streak below itself. Sparse shallow puddles lie flat and mirror.
+low = noise(.42, 2.5, node("ShaderNodeMapping", Vector=pos, Scale=(1.5, .5, 1)).outputs[0])
+gutter = math("MULTIPLY", ramp(X, KERB_R, KERB_R+1.1, 1, 0), .1)                # water runs to the kerb
+low = math("ADD", low, gutter)
+puddle, shore = ramp(low, .60, .612), ramp(low, .55, .605)
+drowned = math("MULTIPLY_ADD", puddle, -.55, 1); yellow, white = math("MULTIPLY", yellow, drowned), math("MULTIPLY", white, drowned)
+nt.links.new(blend(white, blend(yellow, blend(shore, grey.outputs[0], (.005, .006, .0075)), (.62, .36, .02)), (.55, .56, .58)), bsdf["Base Color"])
+nt.links.new(math("MULTIPLY", math("SUBTRACT", 1, puddle), math("MULTIPLY_ADD", shore, -.06, .27)), bsdf["Roughness"])
+bsdf["IOR"].default_value = 1.33
+bump = node("ShaderNodeBump", Strength=math("MULTIPLY", math("SUBTRACT", 1, puddle), .35), Distance=.002, Height=noise(60, 4)); nt.links.new(bump.outputs[0], bsdf["Normal"])
 def strip(name, x0, x1, z, material): return mesh(name, [(x0, NEAR, z), (x1, NEAR, z), (x1, FAR, z), (x0, FAR, z)], [(0, 3, 2, 1)], material)
 strip("road", KERB_R, KERB_L, 0, road)
 kerb = mat("kerb", (.16, .165, .17), .55); verge = mat("verge", (.006, .009, .007), .95)
@@ -95,15 +97,15 @@ bpy.data.objects.remove(patch)
 
 # Street lamps, staggered left and right.
 SPACING, HEIGHT = 30, 7.4
-steel = mat("steel", (.03, .032, .036), .45); lamp = mat("lamp", (1, .62, .3), emit=70)
+steel = mat("steel", (.03, .032, .036), .45); lamp = mat("lamp", (1, .62, .3), emit=300)
 for i in range(-3, 13):                        # the ones behind the camera are what the boot lid reflects
     for s, x, shift in ((1, KERB_R-1.1, 0), (-1, KERB_L+1.1, SPACING/2)):
         y = -9-shift-i*SPACING
         post = box("post", (x, y, HEIGHT/2), (.13, .13, HEIGHT), steel, bevel=.05)
         box("arm", (x+s*.95, y, HEIGHT), (2.0, .09, .09), steel); box("head", (x+s*2.0, y, HEIGHT), (.75, .3, .12), steel, bevel=.04)
-        box("lens", (x+s*2.0, y, HEIGHT-.075), (.6, .22, .03), lamp)
-        l = bpy.data.lights.new("lamp", "SPOT"); l.energy = 8000; l.color = (1, .76, .5); l.spot_size = radians(108); l.spot_blend = 1; l.shadow_soft_size = .18
-        o = bpy.data.objects.new("lamp", l); sc.collection.objects.link(o); o.location = (x+s*2.0, y, HEIGHT-.12)
+        box("lens", (x+s*2.0, y, HEIGHT-.075), (.6, .22, .03), lamp).visible_volume_scatter = False
+        l = bpy.data.lights.new("lamp", "SPOT"); l.energy = 8000; l.color = (1, .8, .58); l.volume_factor = .42; l.spot_size = radians(108); l.spot_blend = 1; l.shadow_soft_size = .18
+        o = bpy.data.objects.new("lamp", l); sc.collection.objects.link(o); o.location = (x+s*2.0, y, HEIGHT-.12); o.visible_glossy = False     # the road mirrors the lens you see, not this stand-in
 
 # Trees: a few shapes, reused. Limbs are square tubes and leaves single quads; they are only ever seen dark against haze.
 bark = mat("bark", (.02, .018, .016), .9); leaf = mat("leaf", (.005, .007, .005), .9)
@@ -138,7 +140,7 @@ for side in (-1, 1):
 shell = bpy.data.collections.new("shell")
 for o in body.children_recursive: shell.objects.link(o)
 for x, power in ((-5, 260), (5, 160)):
-    l = bpy.data.lights.new("sheen", "AREA"); l.shape = "RECTANGLE"; l.size, l.size_y, l.energy = .8, 14, power; l.color = (.75, .86, 1)
+    l = bpy.data.lights.new("sheen", "AREA"); l.shape = "RECTANGLE"; l.size, l.size_y, l.energy = .8, 14, power; l.color = (.75, .86, 1); l.volume_factor = 0
     o = bpy.data.objects.new("sheen", l); sc.collection.objects.link(o); o.parent = car; o.location = (x, 5, 5); o.visible_diffuse = o.visible_camera = False; o.light_linking.receiver_collection = shell
     o.rotation_euler = (Vector((0, 3, .8))-o.location).to_track_quat("-Z", "Y").to_euler()
 
@@ -146,24 +148,33 @@ for x, power in ((-5, 260), (5, 160)):
 sc.world = bpy.data.worlds.new("night"); sc.world.use_nodes = True             # car_look.py bends scene.py's sky for its reflections
 bg = sc.world.node_tree.nodes["Background"].inputs; bg[0].default_value = (*PAGE, 1); bg[1].default_value = 1
 
-# Haze, bloom round the lamps, then a fade that makes the top edge exactly the page colour.
-sc.view_layers[0].use_pass_mist = True; sc.world.mist_settings.start = 0; sc.world.mist_settings.depth = 500; sc.world.mist_settings.falloff = "LINEAR"
+# Haze is a real volume, so it dims reflections as it dims what they show, and lamps draw their cones in it. Its own faint
+# glow is set so that any depth of it, unlit, is exactly the page colour.
 HAZE = 95                                      # metres for the scene to fade to 37%
+air = bpy.data.materials.new("haze"); air.use_nodes = True; nt = air.node_tree; nt.nodes.clear()
+fog = node("ShaderNodeVolumePrincipled", Color=(.9, .9, .9, 1), Density=1/HAZE, Anisotropy=.35, Emission_Strength=1/HAZE, Emission_Color=(*PAGE, 1))
+nt.links.new(fog.outputs[0], nt.nodes.new("ShaderNodeOutputMaterial").inputs["Volume"])
+box("haze", (0, (FAR+NEAR)/2, 9), (190, NEAR-FAR-2, 20), air)
+sc.cycles.volume_bounces = 0; sc.cycles.denoising_prefilter = "FAST"     # the accurate one reads the grain of the haze as detail and keeps it
+for o in body.children:                        # dipped beams as strong against the street lamps as real ones, thrown down the road through the haze
+    if o.type == "LIGHT" and o.data.type == "SPOT": o.data.energy *= 2.5; o.data.volume_factor = 1.5
+for l in glows: l.volume_factor = .12            # or braking floods the whole picture red
+# Bloom round the lamps, then a fade that makes the top edge exactly the page colour.
 nt = bpy.data.node_groups.new("grade", "CompositorNodeTree"); sc.compositing_node_group = nt
 nt.interface.new_socket("Image", in_out="OUTPUT", socket_type="NodeSocketColor")
 rl = nt.nodes.new("CompositorNodeRLayers")
-fog = math("SUBTRACT", 1, math("EXPONENT", math("MULTIPLY", rl.outputs["Mist"], -500/HAZE)))
-glare = node("CompositorNodeGlare", Image=blend(fog, rl.outputs["Image"], PAGE), Type="Bloom", Quality="High", Threshold=1.0, Strength=.3, Size=.55)
+glare = node("CompositorNodeGlare", Image=rl.outputs["Image"], Type="Bloom", Quality="High", Threshold=1.0, Strength=.3, Size=.55)
 up = node("ShaderNodeSeparateXYZ", Vector=node("CompositorNodeImageCoordinates", Image=rl.outputs["Image"]).outputs["Normalized"]).outputs[1]
 nt.links.new(blend(ramp(up, .55, .985), glare.outputs[0], PAGE), nt.nodes.new("NodeGroupOutput").inputs[0])
 
 # Motion. s is metres travelled down the road (towards -y).
-TAP, GO = (9, 17), 19                          # brake lamps on between these; then it leaves
-def cam_s(f): return 26*(1-(1-min(f/46, 1))**2.2)
-def gap(f):                                    # rear bumper to camera
-    return 6.9-.5*ease((f-TAP[0])/8)*(1-ease((f-GO)/10))+125*max(0, (f-GO)/(N-1-GO))**2.2
-def tilt(f):                                   # positive is nose down
-    return radians(1.1*ease((f-TAP[0])/4)*(1-ease((f-TAP[1])/4))-1.5*ease((f-GO)/5)*(1-.6*ease((f-34)/16)))
+TAP, GO = (14, 36), 38                         # brake lamps on between these; then it leaves
+def cam_s(f): return 24*(1-(1-min(f/104, 1))**1.9)
+leave = np.linspace(0, 1, 1000); leave = np.cumsum([ease(u/.4)*(1-.5*ease((u-.7)/.3)) for u in leave]); leave /= leave[-1]
+def gap(f):                                    # rear bumper to camera; grows by a steady share per frame, so the car shrinks evenly
+    return (6.9-.45*ease((f-TAP[0])/24))*exp(2.65*np.interp((f-GO)/(N-1-GO), np.linspace(0, 1, 1000), leave))
+def tilt(f):                                   # positive is nose down; firm springs, no rebound
+    return radians(.45*ease((f-TAP[0])/9)*(1-ease((f-TAP[1]+4)/9))-.45*ease((f-GO)/14)*(1-.7*ease((f-80)/30)))
 cam.data.lens, cam.data.shift_y, cam.data.clip_end = 35, .075, 1000
 fps_keys = range(-1, N+1)                      # one spare at each end for motion blur
 glow = red.node_tree.nodes["Principled BSDF"].inputs["Emission Strength"]; sc.render.motion_blur_shutter = .18
@@ -173,11 +184,11 @@ for f in fps_keys:
     car.location = (0, y, 0); car.rotation_euler = (0, 0, 0); body.rotation_euler.x = tilt(f)
     car.keyframe_insert("location", frame=k); body.keyframe_insert("rotation_euler", frame=k)
     for w in wheels.values(): w.rotation_euler.x = -y/TYRE_R; w.keyframe_insert("rotation_euler", frame=k)
-    on = ease((f-TAP[0]+1)/2)*(1-ease((f-TAP[1])/2))
-    glow.default_value = mix(2, 8, on)*exp(gap(f)/HAZE)*(1+max(gap(f)-7, 0)/6); # lamps cut through haze better than the grade lets them
+    on = ease((f-TAP[0]+2)/4)*(1-ease((f-TAP[1])/4))
+    glow.default_value = mix(2, 8, on)*exp(gap(f)/HAZE)*(1+max(gap(f)-7, 0)/2.5); # lamps cut through haze better than the grade lets them
     glow.keyframe_insert("default_value", frame=k)
-    for b in glows: b.energy = mix(5, 34, on); b.keyframe_insert("energy", frame=k)
-    cam.location = (0, -cam_s(f), mix(.85, 1.5, ease((f-12)/44))); cam.rotation_quaternion = Matrix(((-1, 0, 0), (0, 0, 1), (0, 1, 0))).to_quaternion()
+    for b in glows: b.energy = mix(2, 14, on); b.keyframe_insert("energy", frame=k)
+    cam.location = (0, -cam_s(f), mix(.85, 1.5, ease((f-30)/80))); cam.rotation_quaternion = Matrix(((-1, 0, 0), (0, 0, 1), (0, 1, 0))).to_quaternion()
     cam.keyframe_insert("location", frame=k); cam.keyframe_insert("rotation_quaternion", frame=k)
 
 if save:
