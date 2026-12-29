@@ -169,22 +169,17 @@ def build(api):
         l = bpy.data.lights.new(name, kind); l.color = color; l.energy = energy; l.use_nodes = True
         o = bpy.data.objects.new(name, l); sc.collection.objects.link(o); o.parent = body; o.location = Vector(where)-PIVOT; o.rotation_euler = Vector(aim).to_track_quat("-Z", "Y").to_euler()
         return l, o
+    TRUE = 200      # Cycles picks lamps by their nominal power and cannot see the pattern below, so the power says it and the pattern is divided by it; otherwise the beam is all grain
     for s in (-1, 1):
         # Dipped beam: a fan that starts dim at the bumper, is brightest 3 to 6 m out and reaches 20 m, with a soft edge at the horizon and a little stray light above it.
-        l, o = lamp("beam", "SPOT", (s*.68, -.98, .66), (s*.05, -1, 0), (.90, .95, 1), 4*pi); l.spot_size, l.spot_blend, l.shadow_soft_size = 2.6, .3, .05
+        l, o = lamp("beam", "SPOT", (s*.68, -.98, .66), (s*.05, -1, 0), (.90, .95, 1), 4*pi*TRUE); l.spot_size, l.spot_blend, l.shadow_soft_size = 2.6, .3, .05
         ray = node(l, "SeparateXYZ", {0: node(l, "TexCoord").outputs["Normal"]}).outputs
         ahead = node(l, "Math", {0: node(l, "Math", {0: ray[2], 1: -1}, operation="MULTIPLY").outputs[0], 1: .05}, operation="MAXIMUM").outputs[0]
         down = node(l, "Math", {0: node(l, "Math", {0: ray[1], 1: -1}, operation="MULTIPLY").outputs[0], 1: ahead}, operation="DIVIDE").outputs[0]
         power, op, ramp = road_light(l, .66, down, lambda op, ramp, d: op("MULTIPLY", op("POWER", op("DIVIDE", d, op("ADD", d, 1.4)), 1.3), op("DIVIDE", 4.4, op("MULTIPLY_ADD", op("POWER", op("DIVIDE", d, 5.5), 2.3), 1, 1))), 18)
         aside = op("DIVIDE", op("DIVIDE", ray[0], ahead), op("MULTIPLY_ADD", op("MAXIMUM", down, 0), .45, .62)); wide = op("EXPONENT", op("MULTIPLY", op("MULTIPLY", aside, aside), -1))
         stray = op("DIVIDE", 5, op("MULTIPLY_ADD", op("MULTIPLY", down, down), 40, 1))
-        # Seen from above the page goes on below the picture in one flat colour, so there the beam dies away before the edge at y = -6.
-        end = node(l, "Value"); d = op("DIVIDE", .66, op("MAXIMUM", down, .005))
-        for f in range(-api["INTRO"], api["N"]):
-            left = max(api["pose"](f)[0]-.98+5.5, .2); k = api["ease"]((f-10)/(api["CAM_STOP"]-10))
-            end.outputs[0].default_value = 1/(k/left+(1-k)/400); end.outputs[0].keyframe_insert("default_value", frame=f+1+api["INTRO"])
-        fade = op("SUBTRACT", 1, ramp(op("DIVIDE", d, end.outputs[0]), .3, 1))
-        link(l, op("MULTIPLY", op("MULTIPLY", wide, fade), op("MULTIPLY_ADD", power, ramp(down, -.015, .02), stray)), l.node_tree.nodes["Emission"].inputs["Strength"])
+        link(l, op("MULTIPLY", op("MULTIPLY", wide, op("MULTIPLY_ADD", power, ramp(down, -.015, .02), stray)), 1/TRUE), l.node_tree.nodes["Emission"].inputs["Strength"])
         # Tail lamps: nothing under the bumper, most a metre or two behind it, gone after five. scene.py keys the energy.
         l, o = lamp("brake glow", "AREA", (s*.70, WHEELBASE+1.22, .82), (s*.15, 1, 0), (1, .03, .015), 20); l.size = .3; o.visible_camera = o.visible_glossy = False; api["glows"].append(l)
         z = node(l, "SeparateXYZ", {0: node(l, "NewGeometry").outputs["Incoming"]}).outputs[2]
