@@ -78,6 +78,19 @@ async function join(page, shift) {                              // rows either s
   const steps = above.map((v, x) => v > 40 && below[x] > 40 ? Math.abs(v - below[x]) : 0).sort((a, b) => a - b), flat = steps[Math.floor(W * .98)];
   return { flat, shift: Math.max(...tracks.map(t => t.shift)), alike: Math.min(...tracks.map(t => t.alike)), found: Math.min(...tracks.map(t => t.found)), ratio: tracks.map(t => t.ratio), wide: tracks.map(t => t.wide) };
 }
+// The steepest loss of darkness over 10 px down a strip of rubber, as a share of its darkest part: near 1 where it is cut off, small where it fades.
+async function cutOff(page) {
+  const [x, wide, bottom] = await page.evaluate(() => { const r = document.querySelector('#marks i:last-child').getBoundingClientRect(); return [r.x, r.width, Math.min(r.bottom + 20, innerHeight)]; });
+  const png = await shot(page, { clip: { x, y: 0, width: wide, height: bottom } }), d = png.height / bottom, rows = [];
+  for (let y = 0; y < png.height; y++) { let t = 0; for (let i = y * png.width * 4; i < (y + 1) * png.width * 4; i += 4) t += png.data[i + 1]; rows.push(t / png.width); }
+  const clean = rows.at(-1), step = Math.round(10 * d), even = rows.slice(0, -step).map((_, y) => clean - rows.slice(y, y + step).reduce((a, b) => a + b) / step), peak = Math.max(...even);
+  return { peak, drop: Math.max(...even.slice(step).map((v, y) => even[y] - v)) / peak };
+}
+// How much red light there is around the first contact link.
+async function red(page) {
+  const r = await page.locator('footer li a').first().boundingBox(), png = await shot(page, { clip: { x: r.x - 20, y: r.y - 10, width: r.width + 40, height: r.height + 30 } });
+  let t = 0; for (let i = 0; i < png.data.length; i += 4) t += Math.max(0, png.data[i] - (png.data[i + 1] + png.data[i + 2]) / 2 - 10); return t / (png.data.length / 4);
+}
 const near1 = (list, by) => list.every(v => Math.abs(v - 1) < by);
 
 async function viewport(width, height, deviceScaleFactor = 1) {
@@ -102,7 +115,7 @@ async function viewport(width, height, deviceScaleFactor = 1) {
   const real = await join(page, 0), control = await join(page, 6);
   const hits = await page.evaluate(() => {
     const strips = [...document.querySelectorAll('#marks i')].map(e => e.getBoundingClientRect());
-    return [...document.querySelectorAll('#experience :is(h2, h3, p)')].filter(e => { const r = document.createRange(); r.selectNodeContents(e); return strips.some(s => s.right > r.getBoundingClientRect().left - 4 || s.left < 0); }).length;
+    return [...document.querySelectorAll('main section :is(h2, h3, p)')].filter(e => { const r = document.createRange(); r.selectNodeContents(e); return strips.some(s => s.right > r.getBoundingClientRect().left - 4 || s.left < 0); }).length;
   });
   // An entry is blank until the tip of the marks (80% down the screen) has passed it, then there in full.
   const ink = async at => {
@@ -110,20 +123,29 @@ async function viewport(width, height, deviceScaleFactor = 1) {
     const r = await page.evaluate(() => { const r = document.querySelector('article').getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: Math.min(r.height, innerHeight - r.y) }; }), png = await shot(page, { clip: r });
     let n = 0; for (let i = 0; i < png.data.length; i += 4) n += png.data[i] > 150; return n;
   };
-  const inkBefore = await ink(.84), inkAfter = await ink(.45); await snap('experience');
+  const inkBefore = await ink(.84), inkAfter = await ink(.45); await snap('experience'); const tip = await cutOff(page);
+  // The headlights cross the cards once: hidden before, brighter while they pass, plain afterwards and for good.
+  const cards = async () => { const png = await shot(page, { clip: await page.locator('.lot').boundingBox() }); let n = 0, light = 0; for (let i = 0; i < png.data.length; i += 4) { n += png.data[i] > 225 && png.data[i + 2] > 215; light += png.data[i + 2]; } return { ink: n, light: light / png.data.length }; };
+  const sweeping = () => page.evaluate(() => document.getAnimations().filter(a => /^(sweep|uncover)$/.test(a.animationName)).length), bring = at => page.evaluate(at => scrollTo(0, scrollY + document.querySelector('.lot').getBoundingClientRect().top - innerHeight * at), at);
+  await bring(.75); await page.waitForTimeout(200); const dark = await cards(), early = await sweeping();
+  await bring(.3); await page.waitForFunction(() => document.querySelector('.lit')); await page.evaluate(() => document.getAnimations().forEach(a => { if (/^(sweep|uncover)$/.test(a.animationName)) { a.pause(); a.currentTime = 1100; } }));
+  const passing = await cards(); await snap('sweep'); await page.evaluate(() => document.getAnimations().forEach(a => /^(sweep|uncover)$/.test(a.animationName) && a.finish()));
+  const lit = await cards(); await snap('projects'); await scrub(page, 0); await bring(.3); await page.waitForTimeout(200); const again = await sweeping();
+  await page.evaluate(() => scrollTo(0, scrollY + document.querySelector('main').getBoundingClientRect().bottom - innerHeight * .75)); await page.waitForTimeout(200); await snap('marks-end'); const end = await cutOff(page);
   const tests = {
     'drives in by itself and parks': arrival[0] < 5 && arrival.length > PARKED / 4 && arrival.every((n, i) => !i || n > arrival[i - 1]) && arrival.at(-1) === PARKED,
     'heading has arrived': heading === 0, 'scroll moves it to the end': seen.every((n, i) => n > (seen[i - 1] ?? PARKED)) && seen.at(-1) === LAST,
     'scroll up rewinds, but not into the drive-in': back[0] === seen[1] && back[1] === PARKED, 'stage stays put': Math.abs(pinned) < 1, 'heading gives way': +gone === 0,
     'heading readable (3:1)': title >= 3, 'intro readable (4.5:1)': text >= 4.5, 'marks within 1.5px': real.found > 100 && real.shift <= 1.5, 'marks equally dark': near1(real.ratio, .2), 'marks equally wide': near1(real.wide, .2),
     'same streaks': real.alike > .95, 'check notices a 6px shift': control.shift >= 4 && control.alike < .95, 'ground meets page': real.flat <= 4, 'marks clear of text': !hits,
+    'marks fade in at the tip': tip.peak > 8 && tip.drop < .6, 'marks wear off at the end': end.drop < .6, 'cards wait for the light': dark.ink < lit.ink * .05 && !early, 'headlights cross once': passing.light > lit.light * 1.05 && lit.ink > 300 && !again,
     'entries appear with the marks': inkBefore < inkAfter * .02 && inkAfter > 200, 'no sideways scroll': await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no errors': !errors.length };
   const two = list => list.map(v => v.toFixed(2)).join('/');
-  let info = `${await page.evaluate(() => document.querySelector('#pin canvas').dataset.size)} | join ${real.shift.toFixed(2)}px dark x${two(real.ratio)} wide x${two(real.wide)} alike ${real.alike.toFixed(3)} ground ${real.flat.toFixed(1)} | contrast h1 ${title.toFixed(1)} text ${text.toFixed(1)}`;
+  let info = `${await page.evaluate(() => document.querySelector('#pin canvas').dataset.size)} | join ${real.shift.toFixed(2)}px dark x${two(real.ratio)} wide x${two(real.wide)} alike ${real.alike.toFixed(3)} ground ${real.flat.toFixed(1)} | fades ${two([tip.drop, end.drop])} | contrast h1 ${title.toFixed(1)} text ${text.toFixed(1)}`;
   if (OUTRO) {
-    const at = []; let low = 99;
-    for (const p of [0, .4, 1]) { at.push(await scrub(page, p, 'footer')); low = Math.min(low, ...await contrast(page, 'footer :is(h2, p)')); if (p) await snap('outro' + p * 100); }
-    Object.assign(tests, { 'outro follows the scroll': at[0] === 0 && at[1] > 0 && at[2] === OUTRO - 1, 'contact readable (4.5:1)': low >= 4.5 });
+    const at = []; let low = 99, contactSeen;
+    for (const p of [0, .4, 1]) { at.push(await scrub(page, p, 'footer')); low = Math.min(low, ...await contrast(page, 'footer :is(h2, a)')); if (!p) contactSeen = await page.evaluate(() => [...document.querySelectorAll('footer li a')].every(a => { const r = a.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight * .6 && a.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); })); await snap('outro' + p * 100); }
+    Object.assign(tests, { 'contact in view from the start': contactSeen, 'outro follows the scroll': at[0] === 0 && at[1] > 0 && at[2] === OUTRO - 1, 'contact readable (4.5:1)': low >= 4.5 });
     info += ` contact ${low.toFixed(1)}`;
     await page.evaluate(() => scrollTo(0, scrollY + document.querySelector('footer').getBoundingClientRect().top - Math.round(innerHeight / 2))); await page.waitForTimeout(300); await snap('outro-join');
     const png = await shot(page), W = png.width, seam = Math.round(await page.evaluate(() => document.querySelector('footer').getBoundingClientRect().top) * W / width);
@@ -140,6 +162,24 @@ async function handOver() {                                     // scrolling whi
   const { painted, from } = await page.evaluate(() => log), f = painted.map(p => p[0]), jump = Math.max(...f.slice(1).map((n, i) => n - f[i])), took = painted.find(p => p[0] >= PARKED)[1] - from;
   report('scrolling early', { 'hurries': took < 1300, 'no jump, no step back': jump <= 12 && f.every((n, i) => !i || n > f[i - 1]), 'ends where the scroll is': Math.abs(end - PARKED - .4 * (LAST - PARKED)) <= 1 }, `parked ${Math.round(took)} ms after the scroll, largest step ${jump} frames`); await close();
 }
+async function closing() {                                      // the skip link, the tail-lamp links, and the drive-off under a flick and a nudge
+  const { page, close } = await open(1440, 900); await parkedUp(page); await page.click('header a[href="#contact"]'); await page.waitForTimeout(600);
+  const seen = await page.locator('footer li a').first().boundingBox(); await page.waitForLoadState('networkidle');
+  const rest = await red(page); await page.hover('footer li a'); await page.waitForTimeout(300); const hover = await red(page); await page.screenshot({ path: `${dir}/link-hover.png` }); await page.mouse.down(); await page.waitForTimeout(300); const pressed = await red(page), y = await page.evaluate(() => scrollY); await page.screenshot({ path: `${dir}/link-pressed.png` });
+  await page.mouse.up(); const stayed = await page.evaluate(() => scrollY) === y; await page.mouse.move(5, 5); await page.evaluate(() => { document.activeElement.blur(); document.querySelector('.card:last-child a').focus({ preventScroll: true }); }); await page.keyboard.press('Tab'); await page.waitForTimeout(300); const focus = await red(page);
+  if (OUTRO) {
+    // How long the picture takes to catch up with a scroll, and its largest step on the way as a share of the whole.
+    const chase = by => page.evaluate(by => new Promise(done => {
+      const f = document.querySelector('footer'), c = f.querySelector('canvas'), room = f.offsetHeight - innerHeight, start = performance.now(); scrollBy(0, by === 'end' ? 1e6 : by);
+      const want = Math.min(-f.getBoundingClientRect().top / room, 1), seen = [+c.dataset.frame];
+      const look = () => { const n = +c.dataset.frame, ms = performance.now() - start; if (n !== seen.at(-1)) seen.push(n); if (ms > 9000 || Math.abs(n - want * (window.total - 1)) < .6) done({ ms, step: Math.max(0, ...seen.slice(1).map((v, i) => v - seen[i])), n: seen.length }); else requestAnimationFrame(look); }; look();
+    }), by);
+    await page.evaluate(n => { window.total = n; scrollTo(0, document.querySelector('footer').offsetTop + innerHeight); }, OUTRO); await page.waitForTimeout(1500);
+    const nudge = await chase(240); await page.evaluate(() => scrollTo(0, document.querySelector('footer').offsetTop)); await page.waitForTimeout(1500); const flick = await chase('end');
+    report('drive-off', { 'a flick does not race': flick.ms > 2200 && flick.ms < 5000 && flick.step <= Math.max(3, OUTRO * .09), 'a nudge does not lag': nudge.ms < 600 }, `flick to the end ${Math.round(flick.ms)} ms, ${flick.n} frames, largest step ${flick.step}; two wheel ticks ${Math.round(nudge.ms)} ms`);
+  }
+  report('contact links', { 'skip link shows them': seen.y > 0 && seen.y < 540, 'glow on hover': hover > rest * 1.4, 'and on focus': focus > rest * 1.4, 'brighter pressed': pressed > hover * 1.25, 'placeholders stay put': stayed }, `red ${[rest, hover, focus, pressed].map(v => v.toFixed(1)).join(' / ')} at rest / hover / focus / pressed`); await close();
+}
 async function reload() {
   const { page, close } = await open(1440, 900); await parkedUp(page); await page.evaluate(() => scrollTo(0, 300)); await page.waitForTimeout(300); await page.reload(); await page.waitForFunction(() => log.painted.length); await page.waitForTimeout(800);
   const f = await page.evaluate(() => log.painted.map(p => p[0])); report('reload part-way', { 'no replay': Math.min(...f) >= PARKED }, 'painted ' + f.slice(0, 4)); await close();
@@ -147,17 +187,17 @@ async function reload() {
 async function reduced() {
   const { page, errors, close } = await open(1440, 900, { reducedMotion: 'reduce' }); await page.waitForFunction(() => log.painted.length); await page.waitForLoadState('networkidle'); await page.screenshot({ path: `${dir}/reduced.png` });
   const r = await page.evaluate(() => ({ files: performance.getEntriesByType('resource').filter(e => e.name.includes('/f/')).length, room: document.querySelector('#pin').offsetHeight - innerHeight, moving: document.getAnimations().length }));
-  report('reduced motion', { 'one still': r.files === 1 && await frame(page) === LAST, 'nothing to scrub': r.room === 0, 'no animations': !r.moving, 'readable': (await contrast(page, 'header p'))[0] >= 4.5, 'no errors': !errors.length }); await close();
+  report('reduced motion', { 'one still': r.files === 1 && await frame(page) === LAST, 'nothing to scrub': r.room === 0, 'no animations': !r.moving, 'cards plain': await page.evaluate(() => getComputedStyle(document.querySelector('.cards')).maskImage === 'none'), 'readable': (await contrast(page, 'header p'))[0] >= 4.5, 'no errors': !errors.length }); await close();
 }
 async function plain(name, options, before) {                   // no script, or no marks.json: a normal page of text
   const { page, close } = await open(1440, 900, options, before); await page.waitForLoadState('networkidle'); await page.screenshot({ path: `${dir}/${name.replaceAll(' ', '-')}.png`, fullPage: true });
   const box = s => page.locator(s).first().boundingBox(); const [title, work, contact] = [await box('h1'), await box('#work'), await box('.contact')];
-  report(name, { 'text follows on': title.y < 100 && title.x > 20 && work.y < 500 && contact.y > work.y, 'stage hidden': !await page.locator('#pin .stage').isVisible() }); await close();
+  report(name, { 'text follows on': title.y < 100 && title.x > 20 && work.y < 500 && contact.y > work.y, 'cards readable': await page.locator('.card p').last().isVisible() && await page.evaluate(() => getComputedStyle(document.querySelector('.cards')).maskImage === 'none').catch(() => true), 'stage hidden': !await page.locator('#pin .stage').isVisible() }); await close();
 }
 async function noOutro() {
   const { page, errors, close } = await open(1440, 900, {}, page => page.route('**/outro.json', r => r.fulfill({ status: 404 }))); await parkedUp(page); await page.evaluate(() => scrollTo(0, 1e6)); await page.waitForTimeout(400);
   const height = await page.evaluate(() => document.querySelector('footer').offsetHeight); await page.screenshot({ path: `${dir}/no-outro.png` });
-  report('outro.json missing', { 'plain footer': height < 450 && !await page.locator('footer .stage').isVisible(), 'contact visible': await page.locator('.contact p').isVisible(), 'no script errors': errors.every(e => e.endsWith('outro.json')) }, `footer ${height}px`); await close();
+  report('outro.json missing', { 'plain footer': height < 450 && !await page.locator('footer .stage').isVisible(), 'contact visible': await page.locator('.contact li').first().isVisible(), 'no script errors': errors.every(e => e.endsWith('outro.json')) }, `footer ${height}px`); await close();
 }
 async function slow() {
   const { page, close } = await open(1440, 900, { deviceScaleFactor: 2 }, async page => {
@@ -178,7 +218,7 @@ async function smooth() {                                       // both ways thr
   report('smoothness', { 'screen keeps up': r.p95 < 25 && r.drive < 25, 'most frames shown': r.frames > (LAST - PARKED) * .8, 'bounded memory': r.peak < 200 }, `95% of updates within ${r.p95.toFixed(1)} ms (drive-in ${r.drive.toFixed(1)}), worst ${r.worst.toFixed(0)}, ${r.frames} frames painted, ${r.peak.toFixed(0)} MB decoded at most`); await close();
 }
 try {
-  await slow(); await smooth(); await handOver();                                 // timed, so on their own
+  await slow(); await smooth(); await handOver(); await closing();                                 // timed, so on their own
   await Promise.all([reload(), reduced(), noOutro(), plain('no script', { javaScriptEnabled: false }), plain('no marks.json', {}, page => page.route('**/marks.json', r => r.fulfill({ status: 404 })))]);
   await Promise.all([[390, 844, 2], [768, 1024], [1440, 900], [1920, 1080], [2560, 1080]].map(a => viewport(...a)));
 } finally { await browser.close(); }

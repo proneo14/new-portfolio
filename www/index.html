@@ -6,10 +6,19 @@
 <link rel="icon" href="data:,">
 <script>document.documentElement.className = 'live'</script>
 <style>
-  :root { --page: #2b313d; --ink: #f1f0ea; --paint: #b98d1f; --left: max(72px, 28vw); }
+  :root { --page: #2b313d; --ink: #f1f0ea; --paint: #b98d1f; --lamp: #ff3b30; --left: max(72px, 28vw);
+    --worn: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='400' height='60'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.5' numOctaves='3'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 6 0 0 0 -2'/%3E%3C/filter%3E%3Crect width='400' height='60' filter='url(%23n)'/%3E%3C/svg%3E"); }
   * { box-sizing: border-box; margin: 0; }
   body { background: var(--page); color: var(--ink); font: 18px/1.55 system-ui, sans-serif; overflow-x: clip; }
-  a { color: inherit; }
+  /* Links are tail lamps: a dim bar at rest, lit on hover and focus, brighter when pressed. */
+  a { position: relative; display: inline-block; color: inherit; text-decoration: none; }
+  a::before { content: ""; position: absolute; z-index: -1; inset: 60% -14px -14px; background: radial-gradient(closest-side, #ff3b3066, transparent); opacity: 0; transition: opacity .15s; }
+  a::after { content: ""; position: absolute; inset: auto 0 0; height: 2px; border-radius: 2px; background: #a8322f; transition: background .15s, box-shadow .15s; }
+  a:is(:hover, :focus-visible)::before { opacity: .7; }
+  a:is(:hover, :focus-visible)::after { background: var(--lamp); box-shadow: 0 0 6px #ff3b3080; }
+  a:active::before { opacity: 1; background: radial-gradient(closest-side, #ff3b30b0, transparent); }
+  a:active::after { background: #ff7a6b; box-shadow: 0 0 12px 1px var(--lamp); }
+  a:focus-visible { outline: 2px solid var(--lamp); outline-offset: 6px; border-radius: 2px; }
   h1 { font-size: clamp(44px, 7vw, 88px); line-height: 1; letter-spacing: -.02em; }
   h2 { font-size: clamp(34px, 4vw, 48px); line-height: 1.1; scroll-margin-top: 80px; }
   h3 { font-size: 24px; }
@@ -17,20 +26,28 @@
   header { padding: clamp(24px, 5vw, 64px); }
   header p { max-width: 38ch; margin-top: 16px; }
   #experience { padding: 64px 24px 20vh var(--left); }
-  article { margin-top: 64px; max-width: 60ch; }
+  #experience article { margin-top: 64px; max-width: 60ch; }
   footer { padding: 64px 24px 64px var(--left); }
-  .contact p { margin-top: 24px; }
+  #projects { padding: 0 24px 65vh var(--left); overflow-x: clip; }
+  .contact ul { display: flex; flex-wrap: wrap; gap: 12px 36px; margin-top: 28px; padding: 0; list-style: none; }
+  /* The projects stand in a row of bays: lines between them, one line along the end. */
+  .lot { position: relative; max-width: 1080px; margin-top: 40px; }
+  .cards { display: grid; }
+  .card { position: relative; isolation: isolate; padding: 20px 24px 40px 29px; }
+  .card::before { content: ""; position: absolute; inset: 0; border: solid var(--paint); border-width: 0 0 5px 5px; mask: var(--worn); pointer-events: none; }
+  .card p { margin: 8px 0 20px; }
+  @media (min-width: 1000px) { .cards { grid-template-columns: repeat(3, 1fr); } .card { padding-top: 64px; } }
   .stage, #marks { display: none; }
 
   /* A row of parking bays, as painted on the ground in the render, worn by the same kind of noise. */
   .bay::after { content: ""; display: block; width: min(369px, 100%); height: 30px; margin-top: 20px;
     background: linear-gradient(var(--paint) 0 0) bottom / 100% 5px no-repeat, repeating-linear-gradient(90deg, var(--paint) 0 5px, transparent 5px 91px);
-    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='400' height='60'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.5' numOctaves='3'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 6 0 0 0 -2'/%3E%3C/filter%3E%3Crect width='400' height='60' filter='url(%23n)'/%3E%3C/svg%3E"); }
+    mask: var(--worn); }
 
   /* Without script the page above is all there is. With it, the pictures are pinned behind the text.
      A pin is taller than the screen; its extra height is the scroll distance that drives its frames. */
   .live #pin { position: relative; height: 450svh; }
-  .live .pinned { height: 300svh; padding: 0; }
+  .live .pinned { height: 575svh; padding: 0; }
   .live #pin .stage, .live .pinned .stage { display: block; position: sticky; top: 0; height: 100svh; overflow: clip; }
   .stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
   .live header, .live .pinned .contact { overflow: clip; }
@@ -39,21 +56,31 @@
     background: linear-gradient(#141922b8 calc(100% - 96px), #14192200); mask: linear-gradient(90deg, #000 60%, transparent); }
   .live h1 { transform: translateX(calc((var(--arrive, 1) - 1) * 4vw)); }      /* carried in by the car, slowing as it brakes */
   .live #experience { padding-top: max(40vh, 28vw + 170px); }     /* room for the tyre marks to swing across */
-  .live .pinned .contact { position: sticky; z-index: 2; top: 0; height: 50svh; margin-bottom: -50svh; padding: clamp(32px, 9vh, 96px) 24px 0 var(--left); }
+  .live .pinned .contact { position: sticky; z-index: 2; top: 0; --tall: max(50svh, 300px); height: var(--tall); margin-bottom: calc(-1 * var(--tall)); padding: clamp(24px, 9vh, 96px) 24px 0 var(--left); }
   .live .pinned .contact::before { background: linear-gradient(#2b313de8 72%, #2b313d00); }     /* page-coloured, so that it does not show at the join */
 
   /* The rubber carries on from the last frame: a canvas for the bend, then two strips of the same texture. */
   .live #marks { display: block; position: absolute; inset: 0; pointer-events: none; }
-  #marks canvas { position: absolute; left: 0; width: 100%; }
-  #marks i { position: absolute; bottom: 0; background: url(mark.webp) repeat-y; mask: linear-gradient(#000 calc(100% - 25vh), transparent); }
+  /* They fade in at the tip, --tip below the join, and wear off at the end, one side before the other. */
+  #marks canvas { position: absolute; left: 0; width: 100%; mask: linear-gradient(#000 calc(var(--tip) - 90px), transparent var(--tip)); }
+  #marks i { --end: 100%; position: absolute; bottom: 0; background: url(mark.webp) repeat-y; mask-composite: intersect;
+    mask-image: linear-gradient(#000 calc(var(--tip) - var(--bend) - 90px), transparent calc(var(--tip) - var(--bend))), linear-gradient(#000 calc(var(--end) - 65vh), #0008 calc(var(--end) - 35vh), transparent calc(var(--end) - 12vh)); }
+  #marks i:last-child { --end: calc(100% - 13vh); }
 
   @media (prefers-reduced-motion: reduce) { .live #pin, .live .pinned { height: 100svh; } }
   @media screen and (prefers-reduced-motion: no-preference) {
+    /* One pass of headlights uncovers the cards; the edge of the mask travels with the middle of the beam. */
+    .live .cards { mask: linear-gradient(90deg, #000 42%, transparent 58%) 100% 0 / 300% 100%; }
+    .live .lit .cards { mask: none; animation: uncover 2.2s ease-in-out; }
+    @keyframes uncover { from, to { mask: linear-gradient(90deg, #000 42%, transparent 58%) 100% 0 / 300% 100%; } to { mask-position: 0 0; } }
+    .live .lit::after { content: ""; position: absolute; inset: -60px 0; opacity: 0; pointer-events: none; mix-blend-mode: screen; animation: sweep 2.2s ease-in-out;
+      background: radial-gradient(closest-side, #fff4dc5c, #fff4dc22 45%, transparent) 35% 50% / 60% 100% no-repeat, radial-gradient(closest-side, #fff4dc4a, transparent) 75% 50% / 60% 90% no-repeat; }
+    @keyframes sweep { from { opacity: 1; transform: translateX(-100%); } to { opacity: 1; transform: translateX(100%); } }
     @supports (animation-timeline: view()) {
       .live header { animation: leave linear both; animation-timeline: scroll(root); animation-range: 0 28svh; }
       @keyframes leave { to { opacity: 0; } }
       /* The marks' tip sits 20% up the screen, so text and paint appear exactly where it passes. */
-      .live article { mask: linear-gradient(#000 45.5%, transparent 54.5%) 0 0 / 100% 220%; animation: lay linear both; animation-timeline: view(block 0 20%); animation-range: entry; }
+      .live #experience article { mask: linear-gradient(#000 45.5%, transparent 54.5%) 0 0 / 100% 220%; animation: lay linear both; animation-timeline: view(block 0 20%); animation-range: entry; }
       @keyframes lay { from { mask-position: 0 100%; } }
       .live .bay::after { animation: paint linear both; animation-timeline: view(block 0 20%); animation-range: entry 0% cover 25%; }
       @keyframes paint { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
@@ -65,7 +92,7 @@
   <div id="pin">
     <header>
       <h1>Neo Prohnitchi</h1>
-      <p>Placeholder intro. Text is here from the first moment and never waits for the car. <a href="#work">Skip to experience</a></p>
+      <p>Placeholder intro. Text is here from the first moment and never waits for the car. Skip to <a href="#work">experience</a> or <a href="#contact">contact</a>.</p>
     </header>
     <div class="stage" aria-hidden="true"><canvas></canvas></div>
   </div>
@@ -75,10 +102,20 @@
     <article><h3>Second role</h3><p>Placeholder.</p></article>
     <article><h3>Third role</h3><p>Placeholder.</p></article>
   </section>
+  <section id="projects">
+    <h2>Projects</h2>
+    <div class="lot"><div class="cards">
+      <article class="card"><h3>Project one</h3><p>Placeholder: one line on what it does.</p><a href="#">Link placeholder</a></article>
+      <article class="card"><h3>Project two</h3><p>Placeholder: one line on what it does.</p><a href="#">Link placeholder</a></article>
+      <article class="card"><h3>Project three</h3><p>Placeholder: one line on what it does.</p><a href="#">Link placeholder</a></article>
+    </div></div>
+  </section>
   <div id="marks" aria-hidden="true"><canvas></canvas><i></i><i></i></div>
 </main>
-<footer>
-  <div class="contact"><h2 class="bay">Contact</h2><p>Placeholder contact details.</p></div>
+<footer id="contact">
+  <div class="contact"><h2 class="bay">Contact</h2>
+    <ul><li><a href="#">Email</a></li><li><a href="#">GitHub</a></li><li><a href="#">LinkedIn</a></li></ul>
+  </div>
   <div class="stage" aria-hidden="true"><canvas></canvas></div>
 </footer>
 
@@ -91,8 +128,9 @@ const view = [1600, 900], cover = (w, h) => Math.max(w / view[0], h / view[1]); 
 
 // A pinned canvas whose frames follow the scroll. The first data.intro frames play by themselves instead, once.
 // anchor(progress) says which part a wide screen sees when it crops the frames: 0 the top, 1 the bottom.
+// shortest is the least time (ms) the scrolled part may take end to end, however hard the page is flicked.
 // Files stay compressed; only the frames around the current one are decoded, off the main thread.
-function sequence(pin, folder, data, { anchor, onframe = () => {} } = {}) {
+function sequence(pin, folder, data, { anchor, shortest = 750, onframe = () => {} }) {
   const canvas = pin.querySelector('.stage canvas'), stage = canvas.parentNode, ctx = canvas.getContext('2d');
   const last = data.frames.length - 1, parked = data.intro ?? 0, born = performance.now();   // times are in ms
   let shown = 0, to = 0, direction = 1, speed = 0, arriving = !still && parked > 0, playing = false, near = false, queued = false, before = 0;
@@ -139,7 +177,7 @@ function sequence(pin, folder, data, { anchor, onframe = () => {} } = {}) {
     else {
       // Ease towards the scroll position, so a mouse wheel's jumps become movement, but never faster than the eye or the decoder can follow.
       const gap = to - shown, free = Math.max(0, 10 - (shown - (painted ?? shown)) * Math.sign(gap));
-      const step = Math.min(Math.abs(gap) * (1 - Math.exp(-ms / 65)), ms * .12, free);
+      const step = Math.min(Math.abs(gap) * (1 - Math.exp(-ms / 65)), ms / shortest * (last - parked), free);
       shown = Math.abs(gap) < .3 ? to : shown + Math.sign(gap) * step;
     }
     speed = Math.abs(shown - from) / ms; if (shown !== from) direction = Math.sign(shown - from);
@@ -172,7 +210,8 @@ function sequence(pin, folder, data, { anchor, onframe = () => {} } = {}) {
   // The decoded frame closest to the one wanted. On the move it must lie on the way there, so the picture never steps back or overshoots.
   function nearest(s, want, ok) {
     const onTheWay = i => (i - (painted ?? i)) * direction >= 0 && (want - i) * direction >= 0, settled = !arriving && shown === to;
-    return [...s.pictures.keys()].filter(i => ok(i) && (settled || onTheWay(i))).sort((a, b) => Math.abs(a - want) - Math.abs(b - want))[0];
+    const closer = i => i === painted || Math.abs(i - want) < Math.abs((painted ?? Infinity) - want);
+    return [...s.pictures.keys()].filter(i => ok(i) && (settled ? closer(i) : onTheWay(i))).sort((a, b) => Math.abs(a - want) - Math.abs(b - want))[0];
   }
   function paint() {
     const want = Math.round(shown), ok = i => arriving || i >= parked, [w, h] = sizes[set.size];
@@ -230,6 +269,7 @@ async function burnout() {
       return xs;
     };
     bendCanvas.width = w * dpr; bendCanvas.height = rows;
+    marks.style.setProperty('--bend', bend + 'px');
     Object.assign(bendCanvas.style, { top: end + 'px', height: bend + 'px' });
     strips.forEach((strip, i) => {
       const side = i ? 1 : -1, x1 = start + across + side * half1, scale = e => m0 + (m1 - m0) * e;
@@ -248,9 +288,9 @@ async function burnout() {
   function onframe({ shown, parked, finished }) {
     $('h1').style.setProperty('--arrive', 1 - (1 - Math.min(shown / parked, 1) || 0) ** 2);
     // Hidden until the last frame is up, then laid down the page by scrolling, the tip settling 20% up the screen.
-    const past = innerHeight - pin.getBoundingClientRect().bottom, tip = pin.offsetHeight + (still ? 1e6 : Math.max(past - Math.min(past * .4, innerHeight * .2), 0));
+    const past = innerHeight - pin.getBoundingClientRect().bottom, tip = still ? 1e6 : Math.max(past - Math.min(past * .4, innerHeight * .2), 0);
     marks.style.visibility = finished ? '' : 'hidden';
-    marks.style.clipPath = `inset(0 0 ${Math.max(0, main.clientHeight - tip)}px 0)`;
+    marks.style.setProperty('--tip', tip + 'px');
   }
   const request = sequence(pin, 'f', data, { onframe, anchor: progress => .5 + progress / 2 });   // the bottom edge has to be in view by the end
   new ResizeObserver(layout).observe(main); addEventListener('resize', layout);
@@ -258,8 +298,12 @@ async function burnout() {
 async function outro() {
   const data = await fetch('outro.json').then(r => r.ok ? r.json() : null);
   if (!data?.frames?.length) return;
-  $('footer').classList.add('pinned'); sequence($('footer'), 'f2', data, { anchor: () => 0 });   // its top edge meets the page
+  $('footer').classList.add('pinned'); sequence($('footer'), 'f2', data, { anchor: () => 0, shortest: 2600 });   // its top edge meets the page
 }
+new IntersectionObserver((seen, watch) => {
+  if (seen.some(e => e.isIntersecting)) { $('.lot').classList.add('lit'); watch.disconnect(); }
+}, { rootMargin: '0px 0px -30%' }).observe($('.lot'));
+document.querySelectorAll('a[href="#"]').forEach(a => a.addEventListener('click', e => e.preventDefault()));   // placeholders should not jump to the top
 if (!still) $('h1').style.setProperty('--arrive', 0);
 burnout().catch(e => { root.className = ''; $('h1').style = ''; throw e; });
 outro().catch(() => {});
