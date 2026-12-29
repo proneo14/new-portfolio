@@ -1,0 +1,4 @@
+*.sh text eol=lf
+*.vdb binary
+*.blend binary
+*.glb binary

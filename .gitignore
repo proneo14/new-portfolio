@@ -1,0 +1,8 @@
+# Rendered frames: large, and rebuilt by the scripts in tools/
+blender/frames/
+blender/frames_tall/
+blender/page/
+blender/outro/
+*.blend[0-9]
+__pycache__/
+.claude/
