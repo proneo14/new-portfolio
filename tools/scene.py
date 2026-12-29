@@ -249,7 +249,9 @@ def patchy(scale, lo, hi):
 paint_mask = math_node("MULTIPLY", paint_mask, math_node("MULTIPLY", patchy(38, .30, .46), math_node("ADD", .55, math_node("MULTIPLY", .45, patchy(2.2, .35, .6)))))
 surface = N_("ShaderNodeMix"); surface.data_type = "RGBA"; L_(paint_mask, surface.inputs["Factor"])
 colour = [i for i in surface.inputs if i.type == "RGBA"]; colour[0].default_value = (0.16, 0.175, 0.185, 1); colour[1].default_value = (0.80, 0.47, 0.025, 1)
-shade = math_node("MULTIPLY", bright, math_node("SUBTRACT", 1, math_node("MULTIPLY", tex.outputs[0], 1-RUBBER)))
+marks = math_node("MULTIPLY", tex.outputs[0], 1-RUBBER)
+marks.node.inputs[1].driver_add("default_value").driver.expression = f"{1-RUBBER} * (frame > {INTRO})"     # no map exists during the drive-in, and Cycles draws a missing image as magenta
+shade = math_node("MULTIPLY", bright, math_node("SUBTRACT", 1, marks))
 vm = N_("ShaderNodeVectorMath"); vm.operation = "SCALE"; L_(next(o for o in surface.outputs if o.type == "RGBA"), vm.inputs[0]); L_(shade, vm.inputs["Scale"])
 L_(vm.outputs[0], nt.nodes["Principled BSDF"].inputs["Base Color"])
 
