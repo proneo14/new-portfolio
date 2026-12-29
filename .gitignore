@@ -6,3 +6,7 @@ blender/outro/
 *.blend[0-9]
 __pycache__/
 .claude/
+# Private notes and the old working copy
+research/
+PLAN.md
+test/
