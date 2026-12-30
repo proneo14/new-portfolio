@@ -18,7 +18,7 @@ os.environ["MARKS_DIR"] = tmp; os.environ["MODULES"] = "car_look"; os.environ.se
 sys.argv = sys.argv[:sys.argv.index("--")+1]+[tmp, "none"]
 S = runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)), "scene.py"))
 sc, cam, car, body, wheels, glows, red = (S[k] for k in ("sc", "cam", "car", "body", "wheels", "glows", "red"))
-mat, mesh, box, ease, mix, PIVOT, WHEELBASE, TYRE_R = (S[k] for k in ("mat", "mesh", "box", "ease", "mix", "PIVOT", "WHEELBASE", "TYRE_R"))
+mat, mesh, box, ease, mix, PIVOT, WHEELBASE, TYRE_R, roll = (S[k] for k in ("mat", "mesh", "box", "ease", "mix", "PIVOT", "WHEELBASE", "TYRE_R", "roll"))
 
 sc.render.resolution_x, sc.render.resolution_y = round(S["W"]*scale), round(S["H"]*scale)       # so PREVIEW=37.5 works
 mine = {car, body, cam, *body.children_recursive, *car.children_recursive}
@@ -179,11 +179,12 @@ cam.data.lens, cam.data.shift_y, cam.data.clip_end = 35, .075, 1000
 fps_keys = range(-1, N+1)                      # one spare at each end for motion blur
 glow = red.node_tree.nodes["Principled BSDF"].inputs["Emission Strength"]; sc.render.motion_blur_shutter = .18
 sc.frame_start, sc.frame_end = 1, N
+def front(f): return -cam_s(f)-gap(f)-WHEELBASE-1.05
 for f in fps_keys:
-    k = f+1; rear = -cam_s(f)-gap(f); y = rear-WHEELBASE-1.05
+    k = f+1; y = front(f)
     car.location = (0, y, 0); car.rotation_euler = (0, 0, 0); body.rotation_euler.x = tilt(f)
     car.keyframe_insert("location", frame=k); body.keyframe_insert("rotation_euler", frame=k)
-    for w in wheels.values(): w.rotation_euler.x = -y/TYRE_R; w.keyframe_insert("rotation_euler", frame=k)
+    for w in wheels.values(): roll(w, lambda d: -front(f+d)/TYRE_R, k, 1)
     on = ease((f-TAP[0]+2)/4)*(1-ease((f-TAP[1])/4))
     glow.default_value = mix(2, 8, on)*exp(gap(f)/HAZE)*(1+max(gap(f)-7, 0)/2.5); # lamps cut through haze better than the grade lets them
     glow.keyframe_insert("default_value", frame=k)

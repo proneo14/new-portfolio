@@ -2,18 +2,21 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Burnout test</title>
-<link rel="icon" href="data:,">
+<title>Neo Prohnitchi</title>
+<meta name="description" content="Neo Prohnitchi: experience, projects and contact.">
+<meta name="theme-color" content="#2b313d">
+<link rel="icon" href="icon.svg">
 <script>document.documentElement.className = 'live'</script>
 <style>
   :root { --page: #2b313d; --ink: #f1f0ea; --paint: #b98d1f; --lamp: #ff3b30; --left: max(72px, 28vw);
     --worn: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='400' height='60'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.5' numOctaves='3'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 6 0 0 0 -2'/%3E%3C/filter%3E%3Crect width='400' height='60' filter='url(%23n)'/%3E%3C/svg%3E"); }
   * { box-sizing: border-box; margin: 0; }
   body { background: var(--page); color: var(--ink); font: 18px/1.55 system-ui, sans-serif; overflow-x: clip; }
+  ::selection { background: var(--paint); color: #141922; }
   /* Links are tail lamps: a dim bar at rest, lit on hover and focus, brighter when pressed. */
   a { position: relative; display: inline-block; color: inherit; text-decoration: none; }
   a::before { content: ""; position: absolute; z-index: -1; inset: 60% -14px -14px; background: radial-gradient(closest-side, #ff3b3066, transparent); opacity: 0; transition: opacity .15s; }
-  a::after { content: ""; position: absolute; inset: auto 0 0; height: 2px; border-radius: 2px; background: #a8322f; transition: background .15s, box-shadow .15s; }
+  a::after { content: ""; position: absolute; inset: auto 0 0; height: 2px; border-radius: 2px; background: #d0403a; transition: background .15s, box-shadow .15s; }
   a:is(:hover, :focus-visible)::before { opacity: .7; }
   a:is(:hover, :focus-visible)::after { background: var(--lamp); box-shadow: 0 0 6px #ff3b3080; }
   a:active::before { opacity: 1; background: radial-gradient(closest-side, #ff3b30b0, transparent); }
@@ -21,29 +24,48 @@
   a:focus-visible { outline: 2px solid var(--lamp); outline-offset: 6px; border-radius: 2px; }
   h1 { font-size: clamp(44px, 7vw, 88px); line-height: 1; letter-spacing: -.02em; }
   h2 { font-size: clamp(34px, 4vw, 48px); line-height: 1.1; scroll-margin-top: 80px; }
+  #projects { scroll-margin-top: 80px; }
   h3 { font-size: 24px; }
   main { position: relative; }
+  /* Always one click from every section. The one on screen is underlined in road paint. */
+  nav { position: fixed; z-index: 3; top: 24px; right: 24px; display: flex; gap: 28px; padding: 8px 18px 12px; background: #141922b8; font-size: 16px; }
+  nav a:not(:hover, :focus-visible, :active)::after { background: none; }
+  nav a[aria-current]:not(:hover, :focus-visible, :active)::after { background: #d9a72a; }
+  @media (max-width: 999px) {
+    nav { inset: auto 0 0; justify-content: space-around; padding: 0 8px env(safe-area-inset-bottom); background: #141922e6; }
+    nav a { padding: 12px 8px 14px; } nav a::after { inset: auto 8px 10px; }
+  }
   header { padding: clamp(24px, 5vw, 64px); }
   header p { max-width: 38ch; margin-top: 16px; }
   #experience { padding: 64px 24px 20vh var(--left); }
-  #experience article { margin-top: 64px; max-width: 60ch; }
-  footer { padding: 64px 24px 64px var(--left); }
+  #experience article { margin-top: 64px; max-width: 1080px; }
+  #experience article p { max-width: 60ch; }
+  .when { font-size: 16px; opacity: .75; }
+  footer { padding: 64px 24px 112px var(--left); }
   #projects { padding: 0 24px 65vh var(--left); overflow-x: clip; }
-  .contact ul { display: flex; flex-wrap: wrap; gap: 12px 36px; margin-top: 28px; padding: 0; list-style: none; }
-  .credit { margin-top: 28px; font-size: 14px; }
+  /* Each contact link stands in a bay of its own. */
+  .contact ul { position: relative; display: grid; grid-template-columns: repeat(3, 1fr); width: min(400px, 100%); margin-top: 20px; padding: 0 0 5px; list-style: none; }
+  .contact li { padding: 6px 0 14px clamp(14px, 1.6vw, 24px); }
+  .contact li a { padding-top: 14px; }
+  @media (max-width: 480px) { .contact li { font-size: 16px; } .contact li a { padding-top: 20px; } }
+  @media (max-width: 359px) { .contact ul { width: calc(100% + 16px); } .contact li { padding-left: 11px; font-size: 14px; } }
+  .credit { margin-top: 36px; font-size: 14px; opacity: .8; }
   /* The projects stand in a row of bays: lines between them, one line along the end. */
   .lot { position: relative; max-width: 1080px; margin-top: 40px; }
   .cards { display: grid; }
   .card { position: relative; isolation: isolate; padding: 20px 24px 40px 29px; }
   .card::before { content: ""; position: absolute; inset: 0; border: solid var(--paint); border-width: 0 0 5px 5px; mask: var(--worn); pointer-events: none; }
-  .card p { margin: 8px 0 20px; }
-  @media (min-width: 1000px) { .cards { grid-template-columns: repeat(3, 1fr); } .card { padding-top: 64px; } }
+  .card p { margin: 8px 0 20px; } .card .when { margin: 2px 0 0; }
+  @media (min-width: 1000px) { .cards { grid-template-columns: repeat(3, 1fr); } .card { padding-top: 64px; }
+    #experience article { display: grid; grid-template-columns: 2fr 1fr; align-items: baseline; } #experience .when { grid-area: 1 / 2; padding-left: 29px; } }
   .stage, #marks { display: none; }
 
   /* A row of parking bays, as painted on the ground in the render, worn by the same kind of noise. */
   .bay::after { content: ""; display: block; width: min(369px, 100%); height: 30px; margin-top: 20px;
     background: linear-gradient(var(--paint) 0 0) bottom / 100% 5px no-repeat, repeating-linear-gradient(90deg, var(--paint) 0 5px, transparent 5px 91px);
     mask: var(--worn); }
+  ul.bay::after { position: absolute; inset: auto 0 0; width: auto; height: 44px; margin: 0; pointer-events: none;
+    background: linear-gradient(var(--paint) 0 0) bottom / 100% 5px no-repeat, repeating-linear-gradient(90deg, var(--paint) 0 5px, transparent 5px calc((100% - 5px) / 3)); }
 
   /* Without script the page above is all there is. With it, the pictures are pinned behind the text.
      A pin is taller than the screen; its extra height is the scroll distance that drives its frames. */
@@ -84,39 +106,49 @@
       /* The marks' tip sits 20% up the screen, so text and paint appear exactly where it passes. */
       .live #experience article { mask: linear-gradient(#000 45.5%, transparent 54.5%) 0 0 / 100% 220%; animation: lay linear both; animation-timeline: view(block 0 20%); animation-range: entry; }
       @keyframes lay { from { mask-position: 0 100%; } }
-      .live .bay::after { animation: paint linear both; animation-timeline: view(block 0 20%); animation-range: entry 0% cover 25%; }
+      .live h2.bay::after { animation: paint linear both; animation-timeline: view(block 0 20%); animation-range: entry 0% cover 25%; }
       @keyframes paint { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
     }
   }
+  /* On paper: black on white, no pictures. */
+  @media print {
+    :root { --left: 0px; } body { background: none; color: #000; font-size: 11pt; }
+    nav, .credit, .live .stage, .live #pin .stage, .live .pinned .stage, .live #marks, .live header::before, .live .pinned .contact::before { display: none; }
+    .live :is(#pin, .pinned, .pinned .contact) { height: auto; margin: 0; padding: 0; } .live :is(header, .pinned .contact) { position: static; }
+    .live header, #experience, .live #experience, #projects { padding: 0 0 24pt; } #experience article { margin-top: 14pt; }
+    .live :is(h1, header, #experience article, .cards, .bay::after) { transform: none; opacity: 1; mask: none; animation: none; clip-path: none; }
+    article { break-inside: avoid; } h2 { break-after: avoid; } a[href^="http"]::after, a[href^="mailto"]::after { all: unset; content: " (" attr(href) ")"; }
+  }
 </style>
 
+<nav aria-label="Sections"><a href="#work">Experience</a><a href="#projects">Projects</a><a href="#contact">Contact</a></nav>
 <main>
   <div id="pin">
     <header>
       <h1>Neo Prohnitchi</h1>
-      <p>Placeholder intro. Text is here from the first moment and never waits for the car. Skip to <a href="#work">experience</a> or <a href="#contact">contact</a>.</p>
+      <p>Placeholder intro. Text is here from the first moment and never waits for the car.</p>
     </header>
     <div class="stage" aria-hidden="true"><canvas></canvas></div>
   </div>
   <section id="experience">
     <h2 id="work" class="bay">Experience</h2>
-    <article><h3>First role</h3><p>Placeholder. The tyre marks should arrive here as one unbroken line from the burnout above.</p></article>
-    <article><h3>Second role</h3><p>Placeholder.</p></article>
-    <article><h3>Third role</h3><p>Placeholder.</p></article>
+    <article><h3>First role</h3><p class="when">Dates</p><p>Placeholder. The tyre marks should arrive here as one unbroken line from the burnout above.</p></article>
+    <article><h3>Second role</h3><p class="when">Dates</p><p>Placeholder.</p></article>
+    <article><h3>Third role</h3><p class="when">Dates</p><p>Placeholder.</p></article>
   </section>
   <section id="projects">
     <h2>Projects</h2>
     <div class="lot"><div class="cards">
-      <article class="card"><h3>Project one</h3><p>Placeholder: one line on what it does.</p><a href="#">Link placeholder</a></article>
-      <article class="card"><h3>Project two</h3><p>Placeholder: one line on what it does.</p><a href="#">Link placeholder</a></article>
-      <article class="card"><h3>Project three</h3><p>Placeholder: one line on what it does.</p><a href="#">Link placeholder</a></article>
+      <article class="card"><h3>Project one</h3><p class="when">Stack, year</p><p>Placeholder: one line on what it does.</p><a href="#">Link placeholder</a></article>
+      <article class="card"><h3>Project two</h3><p class="when">Stack, year</p><p>Placeholder: one line on what it does.</p><a href="#">Link placeholder</a></article>
+      <article class="card"><h3>Project three</h3><p class="when">Stack, year</p><p>Placeholder: one line on what it does.</p><a href="#">Link placeholder</a></article>
     </div></div>
   </section>
   <div id="marks" aria-hidden="true"><canvas></canvas><i></i><i></i></div>
 </main>
 <footer id="contact">
-  <div class="contact"><h2 class="bay">Contact</h2>
-    <ul><li><a href="#">Email</a></li><li><a href="#">GitHub</a></li><li><a href="#">LinkedIn</a></li></ul>
+  <div class="contact"><h2>Contact</h2>
+    <ul class="bay"><li><a href="#">Email</a></li><li><a href="#">GitHub</a></li><li><a href="#">LinkedIn</a></li></ul>
     <p class="credit">Car model: <a href="https://sketchfab.com/3d-models/mersedes-cls-63-wwwvecarzcom-a5e6b676eb484211bf13d9fa48bb2c51">Mersedes CLS 63 by vecarz</a>, <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>, modified.</p>
   </div>
   <div class="stage" aria-hidden="true"><canvas></canvas></div>
@@ -362,6 +394,9 @@ async function outro() {
 new IntersectionObserver((seen, watch) => {
   if (seen.some(e => e.isIntersecting)) { $('.lot').classList.add('lit'); watch.disconnect(); }
 }, { rootMargin: '0px 0px -30%' }).observe($('.lot'));
+for (const link of document.querySelectorAll('nav a')) {                        // marked while its section crosses the middle of the screen
+  new IntersectionObserver(seen => link.toggleAttribute('aria-current', seen.at(-1).isIntersecting) && link.setAttribute('aria-current', 'true'), { rootMargin: '-50% 0px' }).observe($(link.hash).closest('section, footer'));
+}
 document.querySelectorAll('a[href="#"]').forEach(a => a.addEventListener('click', e => e.preventDefault()));   // placeholders should not jump to the top
 if (!still) $('h1').style.setProperty('--arrive', 0);
 burnout().catch(e => { root.className = ''; $('h1').style = ''; throw e; });

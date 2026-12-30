@@ -21,7 +21,7 @@ SPIN, LAUNCH, CAM_STOP = 45, 112, 70   # rear wheels start, car leaves, camera i
 DROP, LOW, RISE = 78, 110, 138         # it swoops down, watches the launch from beside the rear wheel, and climbs back to the first overhead view by the last frame
 TALL = bool(os.environ.get("TALL"))     # upright frames for phones: same final picture, opening shot further back
 W, H = (900, 1440) if TALL else (2560, 1440)
-WHEELBASE, TRACK, TYRE_R, TYRE_W = 2.874, 1.61, 0.3326, 0.29
+WHEELBASE, TRACK, TYRE_R, TYRE_W = 2.874, 1.61, 0.3485, 0.29
 SMOKE_LO, SMOKE_SIZE = Vector((-5, -5.6, 0)), Vector((10, 12.4, 3.6))   # simulation box, shared with smoke.py
 FRONT_AXLE_Y = -0.9                    # car faces -Y, which is down the page
 
@@ -86,16 +86,19 @@ tyres = [o for o in parts if "TIRES" in o.name]
 mid = [sum(bounds([o]), Vector())/2 for o in tyres]
 front_y, rear_y = max(c.y for c in mid), min(c.y for c in mid)
 k = WHEELBASE/(front_y-rear_y)
-# The file faces +Y at toy scale; turn it to face -Y at real size with the tyres on the ground.
-fit = Matrix.Rotation(pi, 4, "Z") @ Matrix.Scale(k, 4) @ Matrix.Translation((0, -front_y, -bounds(tyres)[0].z))
+# The file faces +Y at toy scale; turn it to face -Y at real size with the tyres on the ground. One of its wheels sits 2 cm too low, so go by the middle ones.
+fit = Matrix.Rotation(pi, 4, "Z") @ Matrix.Translation((0, 0, TYRE_R)) @ Matrix.Scale(k, 4) @ Matrix.Translation((0, -front_y, -sorted(c.z for c in mid)[2]))
 for o in parts:
     o.data = o.data.copy(); o.data.transform(fit @ o.matrix_world); o.parent = None; o.matrix_world = Matrix()
+def corner(c): return ("r" if c.y > WHEELBASE/2 else "f", 1 if c.x > 0 else -1)
+hubs = {corner(c): c for c in (sum(bounds([o]), Vector())/2 for o in tyres)}
 for o in parts:
     lo, hi = bounds([o]); c = (lo+hi)/2; kind = o.data.materials[0].name.split(".")[0]
     spins = "TIRES" in o.name or "_wheel" in o.name or "_rotor" in o.name
     if spins:
-        key = ("r" if c.y > WHEELBASE/2 else "f", 1 if c.x > 0 else -1); w = wheels[key]
-        o.data.transform(Matrix.Translation(-Vector(w.location))); o.parent = w
+        w = wheels[corner(c)]; hub = c if "_rotor" in o.name else hubs[corner(c)]      # turn about its own middle, or it hops
+        o.data.transform(Matrix.Translation((-w.location.x, -hub.y, -hub.z))); o.parent = w
+        if o in tyres: assert all(abs(math.hypot(v.co.y, v.co.z)-TYRE_R) < .001 for v in o.data.vertices if math.hypot(v.co.y, v.co.z) > TYRE_R-.0005 or abs(v.co.z) > TYRE_R-.0005), "a tyre is not round about its hub"
     else: o.data.transform(Matrix.Translation(-PIVOT)); o.parent = body
     m = LOOKUP.get(kind, trim)
     if kind == "GLASS" and hi.y < 0.75: m = lens                 # head lamp and bumper lamp covers
@@ -144,13 +147,19 @@ def pose(f):
     hold = ease((f-SPIN-4)/16)
     fishtail = sin(pi*min(t/1.15, 1))**2                         # straight again before it leaves the picture
     yaw = radians(4.2*hold*math.exp(-3*t)+8.5*fishtail)*sin((f-SPIN)*0.15)
-    return FRONT_AXLE_Y-dist, yaw, max(0, f-SPIN)*1.15, dist/TYRE_R
+    return FRONT_AXLE_Y-dist, yaw, max(0, f-SPIN)*2.6, dist/TYRE_R      # faster than the car ever goes, and never a whole number of spokes between two frames
 
 def pitch(f):
     """Nose dive under braking with a small rebound, and squat on launch. Positive is nose down."""
     since_stop, braking = (f+SETTLE)/FPS, ease((f+SETTLE+STOP_FRAMES)/8)
     dive = braking if since_stop < 0 else math.exp(-16*since_stop)*cos(22*since_stop)*(1-ease((f+3)/3))
     return radians(.55*dive-.5*ease((f-LAUNCH)/6))
+
+def roll(w, angle, k, gap):
+    """Key a wheel at frame k, where angle(d) is its angle d frames later. gap is the frames between two pictures on the page: it blurs over most of
+    that, whatever the shutter, because crisp spokes that jump from picture to picture seem to stand still or turn backwards."""
+    sweep = (angle(.4*gap)-angle(-.4*gap))/2
+    for s in (-1, 1): w.rotation_euler.x = angle(0)+s*sweep; w.keyframe_insert("rotation_euler", frame=k+s*sc.render.motion_blur_shutter/2)
 
 def headlamps(f):
     """Brightness of the head lamps: they dip while the starter turns, flicker and come back."""
@@ -341,14 +350,13 @@ bpy.context.preferences.edit.keyframe_new_interpolation_type = "LINEAR"
 cam.rotation_mode = "QUATERNION"; glow = red.node_tree.nodes["Principled BSDF"].inputs["Emission Strength"]
 sc.render.fps, sc.frame_start, sc.frame_end = FPS, 1, N+INTRO
 for f in range(-INTRO, N):
-    y, yaw, rear, front = pose(f); k = f+1+INTRO
+    y, yaw, *_ = pose(f); k = f+1+INTRO
     body.rotation_euler.y = radians(.35)*sin(f*1.7)*ease((f-2)/3)*math.exp(-max(f-4, 0)/7); car["headlamps"] = headlamps(f); car.keyframe_insert('["headlamps"]', frame=k)     # it shakes as the engine catches
     wheel_y.default_value = max(y, FRONT_AXLE_Y); wheel_y.keyframe_insert("default_value", frame=k); rear_y.default_value = y+WHEELBASE; rear_y.keyframe_insert("default_value", frame=k); far_wet.default_value = 1-ease((f-150)/(N-10-150)); far_wet.keyframe_insert("default_value", frame=k)
     body.rotation_euler.x = pitch(f); body.keyframe_insert("rotation_euler", frame=k)
     car.location = (0, y, 0); car.rotation_euler.z = yaw
     car.keyframe_insert("location", frame=k); car.keyframe_insert("rotation_euler", frame=k)
-    for (axle, _), w in wheels.items():
-        w.rotation_euler.x = rear if axle == "r" else front; w.keyframe_insert("rotation_euler", frame=k)
+    for (axle, _), w in wheels.items(): roll(w, lambda d: pose(min(f+d, 0) if f <= 0 else max(f+d, 0))[2 if axle == "r" else 3], k, 1 if f < 0 else 2)
     car["blinkers"] = float(f in BLINK); car.keyframe_insert('["blinkers"]', frame=k)
     braking = -SETTLE-STOP_FRAMES < f < LAUNCH      # on from the first touch of the pedal until the launch
     for b in glows: b.energy = 20 if braking else 2; b.keyframe_insert("energy", frame=k)

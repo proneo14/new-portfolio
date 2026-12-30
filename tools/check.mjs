@@ -89,7 +89,8 @@ async function cutOff(page) {
 // How much red light there is around the first contact link.
 async function red(page) {
   const r = await page.locator('footer li a').first().boundingBox(), png = await shot(page, { clip: { x: r.x - 20, y: r.y - 10, width: r.width + 40, height: r.height + 30 } });
-  let t = 0; for (let i = 0; i < png.data.length; i += 4) t += Math.max(0, png.data[i] - (png.data[i + 1] + png.data[i + 2]) / 2 - 10); return t / (png.data.length / 4);
+  let t = 0; for (let i = 0; i < png.data.length; i += 4) t += Math.max(0, png.data[i] - png.data[i + 1] - 50);   // more than road paint has
+  return t / (png.data.length / 4);
 }
 const near1 = (list, by) => list.every(v => Math.abs(v - 1) < by);
 
@@ -110,6 +111,7 @@ async function viewport(width, height, deviceScaleFactor = 1) {
   const seen = []; for (const p of [.1, .3, .5, .7, 1]) { seen.push(await scrub(page, p)); if (p !== 1) await snap(p * 100); }
   const pinned = await page.evaluate(() => document.querySelector('#pin .stage').getBoundingClientRect().top), gone = await page.evaluate(() => getComputedStyle(document.querySelector('header')).opacity);
   const back = [await scrub(page, .3), await scrub(page, 0)];
+  await page.addStyleTag({ content: 'nav { visibility: hidden }' });      // on phones it covers what is measured below; menu() looks at it
   // Put the join mid-screen.
   await scrub(page, 1); await page.evaluate(() => scrollTo(0, document.querySelector('#pin').offsetHeight - Math.round(innerHeight / 2))); await page.waitForTimeout(300); await snap('join');
   const real = await join(page, 0), control = await join(page, 6);
@@ -182,7 +184,7 @@ async function weather() {                                      // rain keeps fa
   report('rain', { 'falls while it waits': waiting.drawn > .001 && waiting.moved > .001, 'stays light': waiting.drawn < .05 && low.drawn < .05, 'and at the launch': low.moved > .001, 'over by the last frame': end.drawn === 0, 'falls on the road out': road.moved > .001 }, `covers ${[waiting, low, road].map(r => (r.drawn * 100).toFixed(1)).join('/')}% of the picture`); await close();
 }
 async function closing() {                                      // the skip link, the tail-lamp links, and the drive-off under a flick and a nudge
-  const { page, close } = await open(1440, 900); await parkedUp(page); await page.click('header a[href="#contact"]'); await page.waitForTimeout(600);
+  const { page, close } = await open(1440, 900); await parkedUp(page); await page.click('nav a[href="#contact"]'); await page.waitForTimeout(600);
   const seen = await page.locator('footer li a').first().boundingBox(); await page.waitForLoadState('networkidle');
   const rest = await red(page); await page.hover('footer li a'); await page.waitForTimeout(300); const hover = await red(page); await page.screenshot({ path: `${dir}/link-hover.png` }); await page.mouse.down(); await page.waitForTimeout(300); const pressed = await red(page), y = await page.evaluate(() => scrollY); await page.screenshot({ path: `${dir}/link-pressed.png` });
   await page.mouse.up(); const stayed = await page.evaluate(() => scrollY) === y; await page.mouse.move(5, 5); await page.evaluate(() => { document.activeElement.blur(); document.querySelector('.card:last-child a').focus({ preventScroll: true }); }); await page.keyboard.press('Tab'); await page.waitForTimeout(300); const focus = await red(page);
@@ -197,7 +199,26 @@ async function closing() {                                      // the skip link
     const nudge = await chase(240); await page.evaluate(() => scrollTo(0, document.querySelector('footer').offsetTop)); await page.waitForTimeout(1500); const flick = await chase('end');
     report('drive-off', { 'a flick does not race': flick.ms > 2200 && flick.ms < 5000 && flick.step <= Math.max(3, OUTRO * .09), 'a nudge does not lag': nudge.ms < 600 }, `flick to the end ${Math.round(flick.ms)} ms, ${flick.n} frames, largest step ${flick.step}; two wheel ticks ${Math.round(nudge.ms)} ms`);
   }
-  report('contact links', { 'skip link shows them': seen.y > 0 && seen.y < 540, 'glow on hover': hover > rest * 1.4, 'and on focus': focus > rest * 1.4, 'brighter pressed': pressed > hover * 1.25, 'placeholders stay put': stayed }, `red ${[rest, hover, focus, pressed].map(v => v.toFixed(1)).join(' / ')} at rest / hover / focus / pressed`); await close();
+  report('contact links', { 'menu shows them': seen.y > 0 && seen.y < 540, 'glow on hover': hover > rest * 1.4, 'and on focus': focus > rest * 1.4, 'brighter pressed': pressed > hover * 1.25, 'placeholders stay put': stayed }, `red ${[rest, hover, focus, pressed].map(v => v.toFixed(1)).join(' / ')} at rest / hover / focus / pressed`); await close();
+}
+async function menu(width, height) {                            // every entry leads to its heading, clear of the menu itself, and is marked while its section is on screen
+  const { page, close } = await open(width, height); await parkedUp(page); const bad = [];
+  for (const [i, id] of ['work', 'projects', 'contact'].entries()) {
+    await page.click(`nav a[href="#${id}"]`); await page.waitForTimeout(500);
+    const r = await page.evaluate(([i, id]) => {
+      const box = e => { const r = document.createRange(); r.selectNodeContents(e); return e.matches('h2') ? r.getBoundingClientRect() : e.getBoundingClientRect(); }, t = document.getElementById(id), h = box(t.matches('h2') ? t : t.querySelector('h2')), nav = box(document.querySelector('nav')), hit = e => { const b = box(e); return b.bottom > nav.top && b.top < nav.bottom && b.right > nav.left && b.left < nav.right; };
+      return { seen: h.top >= 0 && h.bottom < innerHeight * .6, clear: !hit(t.matches('h2') ? t : t.querySelector('h2')) && ![...document.querySelectorAll('footer li a')].some(e => id === 'contact' && hit(e)), marked: [...document.querySelectorAll('nav a')].map(a => a.ariaCurrent === 'true').join() === [0, 1, 2].map(n => n === i).join(), tall: Math.min(...[...document.querySelectorAll('nav a, .contact li a')].map(a => box(a).height)) };
+    }, [i, id]);
+    if (!r.seen) bad.push(id + ' not in view'); if (!r.clear) bad.push(id + ' under the menu'); if (!r.marked) bad.push(id + ' not marked'); if (width < 1000 && r.tall < 40) bad.push('small targets ' + r.tall);
+    await page.screenshot({ path: `${dir}/menu-${width}-${id}.png` });
+  }
+  report(`menu ${width}x${height}`, { ['works: ' + [...new Set(bad)].join(', ')]: !bad.length }); await close();
+}
+async function paper() {                                        // printed: every word, dark on white, on a page or two
+  const { page, close } = await open(1440, 900); await parkedUp(page); await page.emulateMedia({ media: 'print' }); await page.setViewportSize({ width: 794, height: 1123 }); await page.waitForTimeout(300);
+  await page.screenshot({ path: `${dir}/print.png`, fullPage: true });
+  const r = await page.evaluate(() => ({ tall: document.documentElement.scrollHeight, hidden: [...document.querySelectorAll('h1, h2, h3, main p, .contact a')].filter(e => !e.closest('.credit') && !e.getBoundingClientRect().height).length, ink: getComputedStyle(document.querySelector('article p:last-child')).color, still: document.querySelector('header').getBoundingClientRect().top }));
+  report('print', { 'no empty pages': r.tall < 1123 * 1.6, 'all text there': !r.hidden, 'black': r.ink === 'rgb(0, 0, 0)' }, `${r.tall} px`); await close();
 }
 async function reload() {
   const { page, close } = await open(1440, 900); await parkedUp(page); await page.evaluate(() => scrollTo(0, 300)); await page.waitForTimeout(300); await page.reload(); await page.waitForFunction(() => log.painted.length); await page.waitForTimeout(800);
@@ -239,6 +260,7 @@ async function smooth() {                                       // both ways thr
 try {
   await slow(); await smooth(); await handOver(); await blinkers(); await weather(); await closing();                                 // timed, so on their own
   await Promise.all([reload(), reduced(), noOutro(), plain('no script', { javaScriptEnabled: false }), plain('no marks.json', {}, page => page.route('**/marks.json', r => r.fulfill({ status: 404 })))]);
+  await Promise.all([paper(), ...[[320, 640], [390, 844], [844, 390], [1000, 700], [1440, 900], [2560, 1440]].map(a => menu(...a))]);
   await Promise.all([[390, 844, 2], [768, 1024], [1440, 900], [1920, 1080], [2560, 1080]].map(a => viewport(...a)));
 } finally { await browser.close(); }
 assert(!bad, `${bad} checks failed`); console.log('PASS');
