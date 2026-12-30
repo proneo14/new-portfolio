@@ -11,12 +11,14 @@ from bpy_extras.object_utils import world_to_camera_view
 
 args = sys.argv[sys.argv.index("--") + 1:]
 OUT = os.path.abspath(args[0]); os.makedirs(OUT, exist_ok=True)
-FPS, N = 30, 180
-INTRO, SETTLE = 78, 12                 # frames of drive-in, the last few of them already stopped
+FPS, N = 30, 200
+INTRO, SETTLE = 96, 30                 # frames of drive-in, the last few of them already stopped
+BLINK = [*range(-24, -15), *range(-6, 0)]      # drive-in frames with the blinkers lit; the page flashes between them and the parked frame until someone scrolls
 ARRIVE_V, BRAKE = 15.5, 10.5           # m/s, m/s2
 STOP_FRAMES = ARRIVE_V/BRAKE*FPS       # braking takes this long
 FRAMES = list(range(-INTRO, 0)) + list(range(0, N-1, 2)) + [N-1]  # what gets rendered
-SPIN, LAUNCH, CAM_STOP = 45, 112, 80   # rear wheels start, car leaves, camera is still
+SPIN, LAUNCH, CAM_STOP = 45, 112, 70   # rear wheels start, car leaves, camera is overhead
+DROP, LOW, RISE = 78, 110, 138         # it swoops down, watches the launch from beside the rear wheel, and climbs back to the first overhead view by the last frame
 TALL = bool(os.environ.get("TALL"))     # upright frames for phones: same final picture, opening shot further back
 W, H = (900, 1440) if TALL else (2560, 1440)
 WHEELBASE, TRACK, TYRE_R, TYRE_W = 2.874, 1.61, 0.3326, 0.29
@@ -123,8 +125,9 @@ po = bpy.data.objects.new("pool", pool); sc.collection.objects.link(po); po.loca
 
 cam = bpy.data.objects.new("cam", bpy.data.cameras.new("cam")); sc.collection.objects.link(cam)
 cam.data.sensor_fit, cam.data.sensor_height, cam.data.lens = "VERTICAL", 20.25, 50; cam.data.clip_end = 3000; sc.camera = cam
-cam.data.dof.use_dof = True; cam.data.dof.aperture_fstop = 1.2      # softens the far background; everything near the car stays sharp
+cam.data.dof.use_dof = True; cam.data.dof.aperture_fstop = 4      # softens the far background; everything near the car stays sharp
 
+blinks = []                            # drivers of the blinkers
 glows = []                             # the red light behind the car, keyed below; car_look.py makes these and the head lamps
 
 def ease(x): x = min(max(x, 0), 1); return x*x*x*(x*(6*x-15)+10)
@@ -149,19 +152,33 @@ def pitch(f):
     dive = braking if since_stop < 0 else math.exp(-16*since_stop)*cos(22*since_stop)*(1-ease((f+3)/3))
     return radians(.55*dive-.5*ease((f-LAUNCH)/6))
 
+def headlamps(f):
+    """Brightness of the head lamps: they dip while the starter turns, flicker and come back."""
+    return float(np.interp(f, (0, 2, 4, 6, 7, 8, 10, 12, 14, 18), (1, .12, .05, .75, .3, .1, .85, .45, .9, 1)))
+
 def contact(f, side):
     y, yaw, *_ = pose(f)
     return Vector((side*TRACK/2*cos(yaw)-WHEELBASE*sin(yaw), y+side*TRACK/2*sin(yaw)+WHEELBASE*cos(yaw), 0))
 
 OPEN_EL, OPEN_D, OPEN_Z = (float(x) for x in os.environ.get("CAM", "7,20,1.9" if TALL else "6,14,1.75").split(","))   # opening shot: degrees up, distance, aim height
-def set_camera(f):
+CAR_Y = lambda f: pose(max(f, 0))[0]+WHEELBASE/2
+def looking(at, az, el, d):
+    """The camera `d` metres from `at`, `az` radians round it from the front of the lot and `el` up. Turning like this it never rolls."""
+    away = Vector((-sin(az)*cos(el), -cos(az)*cos(el), sin(el))); right = Vector((cos(az), -sin(az), 0)); up = right.cross(-away)
+    m = Matrix((right, up, away)).transposed().to_4x4(); m.translation = at+away*d; return m
+def camera_view(f):
+    """(matrix, lens)"""
     k = ease(f/CAM_STOP)
     az, el, d = radians(mix(38, 0, k)), radians(mix(OPEN_EL, 90, k)), mix(OPEN_D, 29.6, k)
     target = Vector((0, mix(0.6, 0, k), mix(OPEN_Z, 0, k)))
-    away = Vector((-sin(az)*cos(el), -cos(az)*cos(el), sin(el)))
-    right = Vector((cos(az), -sin(az), 0)); up = right.cross(-away)
-    m = Matrix((right, up, away)).transposed().to_4x4(); m.translation = target+away*d
-    cam.matrix_world = m
+    low = ease((f-DROP)/(LOW-DROP))*(1-ease((f-RISE)/(N-1-RISE)))
+    if low:
+        spot = Vector((-4.6, 5.2, 2.6) if TALL else (-5.6, 4.3, .95)); seen = Vector((0, max(CAR_Y(f)-.3, -22), .75))      # stands still and turns after the car
+        off = spot-seen; az_, el_, d_ = math.atan2(-off.x, -off.y), math.asin(off.z/off.length), off.length
+        az, el = mix(az, az_, low), mix(el, el_, low); d = mix(d**-1, d_**-1, low)**-1; target = target.lerp(seen, low)
+    return looking(target, az, el, d), mix(50, 22 if TALL else 27, low)
+def camera_at(f): return camera_view(f)[0]
+def set_camera(f): cam.matrix_world, cam.data.lens = camera_view(f)
 
 # Rubber left on the road, as a top-down map of the ground (x across, y along). Slipping tyres add to it a little at a
 # time, so the spot where the car sits and swings goes black while the launch leaves two streaked bands.
@@ -223,7 +240,11 @@ def math_node(op, a, b):
         else: L_(v, sock)
     return n.outputs[0]
 pos = N_("ShaderNodeNewGeometry").outputs["Position"]
-mp = N_("ShaderNodeMapping"); L_(pos, mp.inputs[0])
+# The map ends at -9 m. Further on the car runs straight, so its last PERIOD repeats behind the rear wheels, wearing thin.
+along = N_("ShaderNodeSeparateXYZ"); L_(pos, along.inputs[0]); beyond = math_node("LESS_THAN", along.outputs[1], -8.5)
+again = N_("ShaderNodeCombineXYZ"); L_(along.outputs[0], again.inputs[0])
+L_(math_node("ADD", math_node("MULTIPLY", along.outputs[1], math_node("SUBTRACT", 1, beyond)), math_node("MULTIPLY", math_node("SUBTRACT", math_node("FLOORED_MODULO", math_node("ADD", along.outputs[1], 8.5), PERIOD), 8.5), beyond)), again.inputs[1])
+mp = N_("ShaderNodeMapping"); L_(again.outputs[0], mp.inputs[0])
 mp.inputs["Location"].default_value = (-MAP_LO[0]/MAP_SIZE[0], -MAP_LO[1]/MAP_SIZE[1], 0); mp.inputs["Scale"].default_value = (1/MAP_SIZE[0], 1/MAP_SIZE[1], 1)
 tex = N_("ShaderNodeTexImage"); tex.extension = "CLIP"; tex.interpolation = "Cubic"; L_(mp.outputs[0], tex.inputs[0])
 tex.image = bpy.data.images.load(mark_path(0)); tex.image.colorspace_settings.name = "Non-Color"; tex.image.source = "SEQUENCE"
@@ -251,15 +272,29 @@ surface = N_("ShaderNodeMix"); surface.data_type = "RGBA"; L_(paint_mask, surfac
 colour = [i for i in surface.inputs if i.type == "RGBA"]; colour[0].default_value = (0.16, 0.175, 0.185, 1); colour[1].default_value = (0.80, 0.47, 0.025, 1)
 marks = math_node("MULTIPLY", tex.outputs[0], 1-RUBBER)
 marks.node.inputs[1].driver_add("default_value").driver.expression = f"{1-RUBBER} * (frame > {INTRO})"     # no map exists during the drive-in, and Cycles draws a missing image as magenta
-shade = math_node("MULTIPLY", bright, math_node("SUBTRACT", 1, marks))
+# Faint skid marks from braking: two worn stripes that start ragged, get darker and end under the front wheels, wherever those are.
+wheel_y = N_("ShaderNodeValue").outputs[0]; wheel_y.default_value = FRONT_AXLE_Y
+rear_y = N_("ShaderNodeValue").outputs[0]
+def soft(v, lo, hi): n = N_("ShaderNodeMapRange"); n.interpolation_type = "SMOOTHSTEP"; L_(v, n.inputs[0]); n.inputs[1].default_value, n.inputs[2].default_value = lo, hi; return n.outputs[0]
+grit = N_("ShaderNodeTexNoise"); squeeze = N_("ShaderNodeMapping"); squeeze.inputs["Scale"].default_value = (38, 1.3, 1); L_(pos, squeeze.inputs["Vector"]); L_(squeeze.outputs[0], grit.inputs["Vector"]); grit.inputs["Scale"].default_value = 1; grit.inputs["Detail"].default_value = 4
+off_track = math_node("ABSOLUTE", math_node("SUBTRACT", math_node("ABSOLUTE", xyz.outputs[0], 0), TRACK/2), 0)
+skid = math_node("MULTIPLY", math_node("MULTIPLY", soft(off_track, .13, .085), soft(grit.outputs[0], .30, .62)), math_node("MULTIPLY", soft(xyz.outputs[1], 8.5, 1), math_node("GREATER_THAN", xyz.outputs[1], wheel_y)))
+marks = math_node("MULTIPLY", marks, math_node("MAXIMUM", math_node("GREATER_THAN", xyz.outputs[1], -8.5), math_node("MULTIPLY", math_node("GREATER_THAN", xyz.outputs[1], rear_y), soft(xyz.outputs[1], -30, -10))))
+marks = math_node("MAXIMUM", marks, math_node("MULTIPLY", skid, .5))
+# Rain has left a film of water. It ends where the page's flat colour takes over in the last frame, but reaches on under the car while the low camera can see that far.
+far_wet = N_("ShaderNodeValue").outputs[0]; far_wet.default_value = 1
+wet = math_node("MULTIPLY", math_node("MAXIMUM", fade.outputs[0], far_wet), math_node("MULTIPLY", soft(xyz.outputs[1], 24, 10), soft(grain_low := N_("ShaderNodeTexNoise").outputs[0], .25, .6)))
+L_(pos, grain_low.node.inputs["Vector"]); grain_low.node.inputs["Scale"].default_value = .7; grain_low.node.inputs["Detail"].default_value = 3
+shade = math_node("MULTIPLY", math_node("MULTIPLY", bright, math_node("SUBTRACT", 1, math_node("MULTIPLY", wet, .16))), math_node("SUBTRACT", 1, marks))
 vm = N_("ShaderNodeVectorMath"); vm.operation = "SCALE"; L_(next(o for o in surface.outputs if o.type == "RGBA"), vm.inputs[0]); L_(shade, vm.inputs["Scale"])
 L_(vm.outputs[0], nt.nodes["Principled BSDF"].inputs["Base Color"])
+film = nt.nodes["Principled BSDF"].inputs; L_(math_node("MULTIPLY", wet, .4), film["Coat Weight"]); film["Coat Roughness"].default_value = .34; film["Coat IOR"].default_value = 1.33
 
 r = sc.render
 r.resolution_x, r.resolution_y, r.resolution_percentage = W, H, int(os.environ.get("PREVIEW", 100))   # PREVIEW=35 for quick looks
 r.image_settings.file_format = "PNG"; r.use_persistent_data = True
 sc.view_settings.view_transform = "Standard"
-r.engine = "CYCLES"; sc.cycles.samples = int(os.environ.get("SAMPLES", 96)); sc.cycles.use_denoising = True
+r.engine = "CYCLES"; sc.cycles.samples = int(os.environ.get("SAMPLES", 96)); sc.cycles.use_denoising = True; sc.cycles.transparent_max_bounces = 64; sc.cycles.filter_width = 1      # narrower than the default 1.5, for crisp edges
 prefs = bpy.context.preferences.addons["cycles"].preferences
 prefs.compute_device_type = "OPTIX"; prefs.get_devices()
 for dev in prefs.devices: dev.use = dev.type == "OPTIX"
@@ -272,7 +307,7 @@ set_camera(N); bpy.context.view_layer.update()
 def project(p): c = world_to_camera_view(sc, cam, p); return c.x*1600, (1-c.y)*900
 a, b = project(Vector((0, 0, 0))), project(Vector((1, 0, 0)))
 assert abs(a[0]-800) < .1 and abs(a[1]-450) < .1, "final camera is not centred overhead"
-assert contact(N, 1).y+1.1 < -6.2, "car is still in the last frame"
+assert contact(N-1, 1).y+1.1 < -6.2, "car is still in the last frame"
 if not MARKS_DIR:
     TILE_W = 0.36
     i0 = round((TRACK/2-TILE_W/2-MAP_LO[0])*PPM); j0 = round((-8.0-MAP_LO[1])*PPM)
@@ -298,7 +333,7 @@ SMOKE_DENSITY = 16
 
 # Each of these adds its own part of the scene through build(api), where api is this file's names. MODULES=a,b limits them.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); sys.dont_write_bytecode = True
-for name in os.environ.get("MODULES", "car_look,env_far,env_lot,env_trees,smoke_look,env_air").split(","):
+for name in os.environ.get("MODULES", "car_look,env_far,env_lot,env_trees,env_street,smoke_look,puffs,env_air").split(","):
     if os.path.exists(os.path.join(sys.path[0], name+".py")): __import__(name).build(globals())
 
 # Everything is keyed on every frame, so burnout.blend plays exactly what gets rendered.
@@ -307,18 +342,23 @@ cam.rotation_mode = "QUATERNION"; glow = red.node_tree.nodes["Principled BSDF"].
 sc.render.fps, sc.frame_start, sc.frame_end = FPS, 1, N+INTRO
 for f in range(-INTRO, N):
     y, yaw, rear, front = pose(f); k = f+1+INTRO
+    body.rotation_euler.y = radians(.35)*sin(f*1.7)*ease((f-2)/3)*math.exp(-max(f-4, 0)/7); car["headlamps"] = headlamps(f); car.keyframe_insert('["headlamps"]', frame=k)     # it shakes as the engine catches
+    wheel_y.default_value = max(y, FRONT_AXLE_Y); wheel_y.keyframe_insert("default_value", frame=k); rear_y.default_value = y+WHEELBASE; rear_y.keyframe_insert("default_value", frame=k); far_wet.default_value = 1-ease((f-150)/(N-10-150)); far_wet.keyframe_insert("default_value", frame=k)
     body.rotation_euler.x = pitch(f); body.keyframe_insert("rotation_euler", frame=k)
     car.location = (0, y, 0); car.rotation_euler.z = yaw
     car.keyframe_insert("location", frame=k); car.keyframe_insert("rotation_euler", frame=k)
     for (axle, _), w in wheels.items():
         w.rotation_euler.x = rear if axle == "r" else front; w.keyframe_insert("rotation_euler", frame=k)
+    car["blinkers"] = float(f in BLINK); car.keyframe_insert('["blinkers"]', frame=k)
     braking = -SETTLE-STOP_FRAMES < f < LAUNCH      # on from the first touch of the pedal until the launch
     for b in glows: b.energy = 20 if braking else 2; b.keyframe_insert("energy", frame=k)
     glow.default_value = 9 if braking else 1.5; glow.keyframe_insert("default_value", frame=k)
-    set_camera(f); cam.keyframe_insert("location", frame=k); cam.keyframe_insert("rotation_quaternion", frame=k)
-    cam.data.dof.focus_distance = (cam.matrix_world.translation-Vector((0, .4, .6*(1-ease(f/CAM_STOP))))).length; cam.data.dof.keyframe_insert("focus_distance", frame=k)
+    set_camera(f); cam.keyframe_insert("location", frame=k); cam.keyframe_insert("rotation_quaternion", frame=k); cam.data.keyframe_insert("lens", frame=k)
+    cam.data.dof.focus_distance = (cam.matrix_world.translation-Vector((0, max(CAR_Y(f), -12) if DROP < f < N-20 else .4, .6*(1-ease(f/CAM_STOP))))).length; cam.data.dof.keyframe_insert("focus_distance", frame=k)
     if smoke_files and f >= 0:         # clears before the last frame, where the page takes over
         d = pv.inputs["Density"]; d.default_value = SMOKE_DENSITY*(1-ease((f-LAUNCH-18)/42)); d.keyframe_insert("default_value", frame=k)
+
+for d in blinks: d.expression = d.expression      # a driver made before the property it follows was keyed stays marked as broken until it is set again
 
 if os.environ.get("SAVE"):
     sc.frame_set(1); r.filepath = "//frames/"
@@ -328,6 +368,17 @@ if os.environ.get("SAVE"):
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(OUT, "burnout.blend"))
     bpy.ops.file.make_paths_relative(); bpy.ops.wm.save_mainfile()
 assert all(abs(a-b) < 1e-6 for a, b in zip(pose(-1e-9), pose(0))) and abs(pitch(-1)) < 2e-4, "the drive-in must end exactly where the burnout starts"
+if live := os.environ.get("LIVE"):
+    from live import dump, in_smoke; import env_lot
+    rnd = np.random.default_rng(12); spots = []
+    for x, y, rx, ry, turn in env_lot.PUDDLES:
+        for r, a in zip(np.sqrt(rnd.uniform(0, .5, 26)), rnd.uniform(0, 2*pi, 26)): u_, v_ = r*rx*cos(a), r*ry*sin(a); spots.append((x+u_*cos(turn)-v_*sin(turn), y+u_*sin(turn)+v_*cos(turn), 1))
+    spots += [(*p, 0) for p in rnd.uniform((-10, -9), (10, 9), (260, 2))]+[(*p, 0) for p in rnd.uniform((-5, -9), (3, 4), (120, 2))]
+    dump(bpy, sc, cam, [f+1+INTRO for f in FRAMES], spots, live, in_smoke(os.path.join(OUT, "smoke"), SMOKE_LO, INTRO))
+def blinkers(on, f): car["blinkers"] = float(on); car.keyframe_insert('["blinkers"]', frame=f+1+INTRO)
 for f in only:
-    sc.frame_set(f+1+INTRO); r.filepath = os.path.join(OUT, "frames_tall" if TALL else "frames", f"{f+1+INTRO:04d}.png")
+    twin = f == -1                     # the page flashes between this frame and the parked one, so it has to be that very picture with the blinkers on
+    if twin: blinkers(True, 0)
+    sc.frame_set((0 if twin else f)+1+INTRO); r.filepath = os.path.join(OUT, "frames_tall" if TALL else "frames", f"{f+1+INTRO:04d}.png")
     bpy.ops.render.render(write_still=True)
+    if twin: blinkers(False, 0)

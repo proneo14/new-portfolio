@@ -39,19 +39,22 @@ def build(api):
     fog = new("ShaderNodeMix"); fog.data_type = "RGBA"; link(haze.outputs[0], fog.inputs["Factor"]); f = [i for i in fog.inputs if i.type == "RGBA"]
     link(next(o for o in mix.outputs if o.type == "RGBA"), f[0]); f[1].default_value = (0.0229, 0.0319, 0.0481, 1)      # unlit ground, so the city melts into it
     glow = new("ShaderNodeEmission"); link(next(o for o in fog.outputs if o.type == "RGBA"), glow.inputs[0]); link(glow.outputs[0], new("ShaderNodeOutputMaterial").inputs[0])
+    behind = m.copy(); behind.name = "skyline behind"; next(n for n in behind.node_tree.nodes if n.type == "EMISSION").inputs[1].default_value = 7
 
     # Flat fronts facing the opening camera, near ones lower than far ones.
-    rng = random.Random(8); verts, faces, uvs = [], [], []
-    for ring, (dist, low, high) in enumerate(((1000, 45, 105), (720, 18, 52))):
-        a = 0
-        while a < 85:
+    # The rest of the ring stands behind the camera, with bigger and brighter windows, and only shows in the paint and glass of the cars.
+    for name, first, last, size in (("skyline", 0, 85, 1), ("skyline front", 95, 265, 1), ("skyline behind", 95, 355, 3)):
+      rng = random.Random(8); verts, faces, uvs = [], [], []
+      for ring, (dist, low, high) in enumerate(((1000, 45, 105), (720, 18, 52))):
+        a = first
+        while a < last:
             w, h = rng.uniform(26, 62), rng.uniform(low, high); span = w/dist*57.3
             if rng.random() < .86:
                 n = len(verts); seed = rng.randrange(1000)*7
                 for t, z in ((a, 0), (a+span, 0), (a+span, h), (a, h)): verts.append((-8+dist*sin(radians(t)), -10+dist*cos(radians(t)), z))
-                faces.append((n, n+1, n+2, n+3)); cols, rows = round(w/3.4), round(h/3.6)
+                faces.append((n, n+1, n+2, n+3)); cols, rows = round(w/3.4/size), round(h/3.6/size)
                 uvs += [(seed, 0), (seed+cols, 0), (seed+cols, rows), (seed, rows)]
             a += span*rng.uniform(.95, 1.25)
-    o = mesh("skyline", verts, faces, m); layer = o.data.uv_layers.new(name="UVMap")
-    for i, p in enumerate(uvs): layer.data[i].uv = p
-    for ray in ("diffuse", "glossy", "transmission", "volume_scatter", "shadow"): setattr(o, "visible_"+ray, False)
+      o = mesh(name, verts, faces, m if size == 1 else behind); layer = o.data.uv_layers.new(name="UVMap")
+      for i, p in enumerate(uvs): layer.data[i].uv = p
+      for ray in ("diffuse", "glossy" if size == 1 else "camera", "transmission", "volume_scatter", "shadow"): setattr(o, "visible_"+ray, False)

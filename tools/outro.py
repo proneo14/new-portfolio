@@ -107,8 +107,8 @@ for i in range(-3, 13):                        # the ones behind the camera are 
         l = bpy.data.lights.new("lamp", "SPOT"); l.energy = 8000; l.color = (1, .8, .58); l.volume_factor = .42; l.spot_size = radians(108); l.spot_blend = 1; l.shadow_soft_size = .18
         o = bpy.data.objects.new("lamp", l); sc.collection.objects.link(o); o.location = (x+s*2.0, y, HEIGHT-.12); o.visible_glossy = False     # the road mirrors the lens you see, not this stand-in
 
-# Trees: a few shapes, reused. Limbs are square tubes and leaves single quads; they are only ever seen dark against haze.
-bark = mat("bark", (.02, .018, .016), .9); leaf = mat("leaf", (.005, .007, .005), .9)
+# Trees: a few shapes, reused. Limbs are square tubes and leaves two folded halves; they are only ever seen dark against haze.
+bark = mat("bark", (.02, .018, .016), .9); leaf = mat("leaf", (.016, .019, .011), .8)
 def tree(i):
     v, f, k = [], [], []
     def limb(a, b, ra, rb):
@@ -119,9 +119,9 @@ def tree(i):
         d.z = max(d.z, .12)                    # no limb hangs to the ground
         q = p+d*length; limb(p, q, r, r*.65)
         if depth <= 2:
-            for c in rng.normal(size=(100, 3)):
-                c = q-d*length*rng.uniform(0, .9)+Vector(c)*.42; a = Vector(rng.normal(size=3)).normalized(); b = a.orthogonal().normalized(); n = len(v); w = rng.uniform(.045, .1)
-                v.extend([c-a*w, c-b*w*.6, c+a*w, c+b*w*.6]); f.append((n, n+1, n+2, n+3)); k.append(1)
+            for c in rng.normal(size=(170, 3)):
+                c = q-d*length*rng.uniform(0, .9)+Vector(c)*.42; a = Vector(rng.normal(size=3)).normalized(); b = a.orthogonal().normalized(); u = a.cross(b)*.22; n = len(v); w = rng.uniform(.035, .065)
+                v.extend(c+q_*w for q_ in (-a, a*1.15, b*.42-a*.45+u, b*.40+a*.35+u, -b*.42-a*.45+u, -b*.40+a*.35+u)); f.extend([(n, n+2, n+3, n+1), (n+1, n+5, n+4, n)]); k.extend([1, 1])
         if depth:
             for _ in range(3 if depth > 1 else 2+int(rng.integers(2))):
                 grow(q, (d+Vector(rng.normal(size=3))*.55+Vector((0, 0, .25))).normalized(), length*rng.uniform(.62, .85), r*.6, depth-1)
@@ -191,6 +191,9 @@ for f in fps_keys:
     cam.location = (0, -cam_s(f), mix(.85, 1.5, ease((f-30)/80))); cam.rotation_quaternion = Matrix(((-1, 0, 0), (0, 0, 1), (0, 1, 0))).to_quaternion()
     cam.keyframe_insert("location", frame=k); cam.keyframe_insert("rotation_quaternion", frame=k)
 
+if live := os.environ.get("LIVE"):
+    from live import dump
+    dump(bpy, sc, cam, list(range(1, N+1)), [(*p, int(i % 3 == 0)) for i, p in enumerate(rng.uniform((KERB_R+.1, -46), (KERB_L-.1, -1), (620, 2)))], live)
 if save:
     sc.frame_set(1); sc.render.filepath = "//frames/"
     for a in (a for s in bpy.data.screens for a in s.areas if a.type == "VIEW_3D"): a.spaces[0].region_3d.view_perspective = "CAMERA"

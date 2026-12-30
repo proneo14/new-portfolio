@@ -25,7 +25,7 @@ def build(api):
     for f in range(N):
         eaten, left = dissolve(f, api); bite.outputs[0].default_value, gain.outputs[0].default_value = eaten, 30*left
         for n in (bite, gain): n.outputs[0].keyframe_insert("default_value", frame=f+1+INTRO)
-        sc.cycles.samples = min(full, 28) if f >= api["SPIN"] and left else full      # smoke is slow and denoises well, so fewer do
+        sc.cycles.samples = min(full, 40) if f >= api["SPIN"] and left else full      # smoke is slow and denoises well, so fewer do
         sc.cycles.keyframe_insert("samples", frame=f+1+INTRO)
     sc.cycles.samples = full; sc.cycles.keyframe_insert("samples", frame=1); sc.cycles.keyframe_insert("samples", frame=INTRO)
     link(m("MULTIPLY", m("MAXIMUM", m("SUBTRACT", raw.outputs["Fac"], bite.outputs[0])), gain.outputs[0]), pv.inputs["Density"])

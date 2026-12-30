@@ -52,7 +52,7 @@ def glass_mask(c, name):
     fill(3, 5.05, 5.75, .07, .17, .05, .05); fill(3, 5.05, 5.75, .21, .31, .05, .05); fill(3, 4.68, 4.78, .05, .40, .01, .05)
     fill(1, 4.5, 6.4, L-.45, L, .05, -.05); fill(2, 4.6, 6.3, L-.43, L-.01, .05, -.05); fill(3, 5.05, 5.35, L-.36, L-.06, .02, -.05)
     if c["deck"] > L: fill(1, 7.25, 7.29, r1, L, 0); fill(1, 6.45, 12, L-.10, L-.09, 0)                             # tailgate
-    im = bpy.data.images.new(name+" mask", w, h, float_buffer=False); im.colorspace_settings.name = "Non-Color"; im.alpha_mode = "CHANNEL_PACKED"
+    im = bpy.data.images.new(name+" mask", w, h, alpha=True); im.colorspace_settings.name = "Non-Color"; im.alpha_mode = "CHANNEL_PACKED"
     im.pixels.foreach_set(out.ravel()); im.pack(); return im
 
 def loft(c):
@@ -75,6 +75,12 @@ def lathe(profile, n=48):
     a = np.arange(n)*2*pi/n; m = len(profile)
     V = [(x, r*cos(t), r*sin(t)) for r, x in profile for t in a]
     return V, [(i*n+k, i*n+(k+1) % n, (i+1)*n+(k+1) % n, (i+1)*n+k) for i in range(m-1) for k in range(n)]
+
+PUDDLES = ((8.2, 5.7, 2.9, .75, -.25),      # along the gutter to the drain; from the opening camera: path light and hatch
+           (4.1, 2.1, .62, 2.0, -.25),       # the hatch's bright sill, warm trees and lamp post; from above: the lamp itself
+           (-2.1, -.5, .70, 1.75, .45),      # tail lamp and the CLS's side
+           (-1.05, -2.55, 1.35, .60, -.15),  # bumper lights
+           (-2.35, 6.1, .55, 1.9, .12))      # head lamps on the way in
 
 def build(api):
     g = SimpleNamespace(**api); mat, mesh, box = g.mat, g.mesh, g.box; rng = np.random.default_rng(4)
@@ -302,11 +308,6 @@ def build(api):
     # Puddles in shallow hollows: x, y, radius across and along, turn, placed for what they mirror (an object h high shows at 3.2/(3.2+h) of its distance). Clear of the rear tyres' burnout and of the strip the page continues from.
     # Water mirrors through a ray portal, because the reflected ray then still counts as the camera's: it meets the sky, skyline
     # and lamps exactly as the camera sees them, not the brighter set the car's paint is given.
-    PUDDLES = ((8.2, 5.7, 2.9, .75, -.25),      # along the gutter to the drain; from the opening camera: path light and hatch
-               (4.1, 2.1, .62, 2.0, -.25),       # the hatch's bright sill, warm trees and lamp post; from above: the lamp itself
-               (-2.1, -.5, .70, 1.75, .45),   # tail lamp and the CLS's side
-               (-1.05, -2.55, 1.35, .60, -.15),  # bumper lights
-               (-2.35, 6.1, .55, 1.9, .12))     # head lamps on the way in
     mn = g.math_node; low = -9.
     def ripple(scale, detail):
         n = new("ShaderNodeTexNoise"); n.inputs["Scale"].default_value = scale; n.inputs["Detail"].default_value = detail; lk(g.pos, n.inputs["Vector"]); return n
@@ -319,7 +320,7 @@ def build(api):
         m = new("ShaderNodeMapRange"); m.interpolation_type = "SMOOTHSTEP"; lk(depth, m.inputs[0]); m.inputs[1].default_value, m.inputs[2].default_value = lo, hi; return m.outputs[0]
     inside = mn("MULTIPLY", mn("GREATER_THAN", low, -1.4), mn("GREATER_THAN", g.Y_, -4.1))
     water, damp = mn("MULTIPLY", step(.08, .13), inside), mn("MULTIPLY", step(-.10, .10), inside)
-    wet = new("ShaderNodeVectorMath"); wet.operation = "SCALE"; lk(s.outputs[0], wet.inputs[0]); lk(mn("SUBTRACT", 1, mn("ADD", mn("MULTIPLY", damp, .18), mn("ADD", mn("MULTIPLY", water, .22), mn("MULTIPLY", mn("MULTIPLY", step(.10, .7), inside), .10)))), wet.inputs["Scale"]); lk(wet.outputs[0], target)
+    wet = new("ShaderNodeVectorMath"); wet.operation = "SCALE"; lk(s.outputs[0], wet.inputs[0]); lk(mn("SUBTRACT", 1, mn("ADD", mn("MULTIPLY", damp, .15), mn("ADD", mn("MULTIPLY", water, .12), mn("MULTIPLY", mn("MULTIPLY", step(.10, .7), inside), .10)))), wet.inputs["Scale"]); lk(wet.outputs[0], target)
     # A slow swell, plus a new random tilt for every camera sample: that is roughness, which the portal lacks. At a low angle it
     # draws a lamp out into one soft upright streak.
     tilt = new("ShaderNodeVectorMath"); tilt.operation = "MULTIPLY_ADD"; lk(ripple(1.5, 0).outputs["Color"], tilt.inputs[0]); tilt.inputs[1].default_value = (.012, .012, 0); tilt.inputs[2].default_value = (-.006, -.006, 1)
@@ -333,7 +334,7 @@ def build(api):
     away = new("ShaderNodeVectorMath"); away.operation = "REFLECT"; lk(ray.outputs[0], away.inputs[0]); lk(flat.outputs[0], away.inputs[1])
     above = new("ShaderNodeVectorMath"); lk(g.pos, above.inputs[0]); above.inputs[1].default_value = (0, 0, .0005)
     mirror = new("ShaderNodeBsdfRayPortal"); lk(above.outputs[0], mirror.inputs["Position"]); lk(away.outputs[0], mirror.inputs["Direction"])
-    fres = new("ShaderNodeFresnel"); fres.inputs["IOR"].default_value = 1.6      # water is 1.33; the lot is lit brighter than a real night, so the mirror is helped to keep up
+    fres = new("ShaderNodeFresnel"); fres.inputs["IOR"].default_value = 1.8      # water is 1.33; the lot is lit brighter than a real night, so the mirror is helped to keep up
     see = new("ShaderNodeSeparateXYZ"); lk(new("ShaderNodeNewGeometry").outputs["Incoming"], see.inputs[0]); steep = see.outputs[2]      # from above the lamp may only glow
     out = next(n for n in g.ground.node_tree.nodes if n.type == "OUTPUT_MATERIAL").inputs["Surface"]; dry = out.links[0].from_socket
     both = new("ShaderNodeMixShader"); lk(mn("MULTIPLY", mn("MULTIPLY", water, fres.outputs[0]), mn("SUBTRACT", 1, mn("MULTIPLY", mn("MULTIPLY", steep, steep), .8))), both.inputs[0]); lk(dry, both.inputs[1]); lk(mirror.outputs[0], both.inputs[2]); lk(both.outputs[0], out)

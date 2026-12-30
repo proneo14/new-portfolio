@@ -113,7 +113,7 @@ def build(api):
         mix = node(m, "MixShader", {0: both.outputs[0],
                                     1: node(m, "BsdfTransparent", {"Color": (*tint, 1)}).outputs[0], 2: node(m, "BsdfGlossy", {"Roughness": 0}).outputs[0]})
         link(m, mix.outputs[0], m.node_tree.nodes["Material Output"].inputs["Surface"]); return m
-    tinted, clear, ruby = sheet("tinted glass", (.80, .84, .85)), sheet("clear lens", (.93, .95, .97)), sheet("ruby lens", (.9, .06, .04))
+    tinted, clear, ruby = sheet("tinted glass", (.80, .84, .85)), sheet("clear lens", (.93, .95, .97)), sheet("tail lens", (.86, .82, .82))
 
     def atlas(name, image, uv="UVMap", rough=.5, gain=1.0, colour=1.0):
         m = mat(name, (.02, .02, .02), rough); t = node(m, "TexImage", {"Vector": node(m, "UVMap", uv_map=uv).outputs[0]}); t.image = image; image.pack()
@@ -131,14 +131,13 @@ def build(api):
     hot = node(beam, "Math", {0: node(beam, "Math", {0: 1, 1: node(beam, "LayerWeight", {"Blend": .5}).outputs["Facing"]}, operation="SUBTRACT").outputs[0], 1: 10}, operation="POWER")
     link(beam, node(beam, "Math", {0: hot.outputs[0], 1: 40, 2: .35}, operation="MULTIPLY_ADD").outputs[0], bsdf(beam)["Emission Strength"])
     optic = mat("projector glass", (1, 1, 1), 0); put(optic, Transmission_Weight=1, IOR=1.5)
-    put(red, Base_Color=(.35, .004, .003), Emission_Color=(.85, .03, .015))
-    brake = mat("brake light", (.35, .004, .003), .2); put(brake, Emission_Color=(.9, .10, .05))
-    bowl = mat("tail reflector", (.45, .012, .010), .22); put(bowl, Metallic=1, Emission_Color=(.8, .006, .004))
+    put(red, Base_Color=(.35, .004, .003), Emission_Color=(.85, .006, .004))
+    centre = mat("tail lamp centre", (.010, .006, .006), .12, coat=1)      # smoked: only the outline round it lights up
+    bowl = mat("tail reflector", (.05, .012, .012), .25); put(bowl, Metallic=1)
     marker = mat("rear reflector", (.22, .004, .004), .15, coat=1)
     def follow_brakes(socket, expression):
         d = socket.driver_add("default_value").driver; v = d.variables.new(); v.name = "s"; v.targets[0].id_type = "MATERIAL"; v.targets[0].id = red
         v.targets[0].data_path = "node_tree."+bsdf(red)["Emission Strength"].path_from_id("default_value"); d.expression = expression     # s is 1.5 rolling, 9 braking
-    follow_brakes(bsdf(brake)["Emission Strength"], "s * .3 + max(s - 1.5, 0) * .5"); follow_brakes(bsdf(bowl)["Emission Strength"], "s * .05 + .1")
     high = mat("high brake light", (.35, .004, .003), .2); put(high, Emission_Color=(.9, .10, .05)); follow_brakes(bsdf(high)["Emission Strength"], "max(s - 1.5, 0) * .5")
 
     def ball(name, material, where, size):
@@ -172,7 +171,7 @@ def build(api):
     TRUE = 200      # Cycles picks lamps by their nominal power and cannot see the pattern below, so the power says it and the pattern is divided by it; otherwise the beam is all grain
     for s in (-1, 1):
         # Dipped beam: a fan that starts dim at the bumper, is brightest 3 to 6 m out and reaches 20 m, with a soft edge at the horizon and a little stray light above it.
-        l, o = lamp("beam", "SPOT", (s*.68, -.98, .66), (s*.05, -1, 0), (.90, .95, 1), 4*pi*TRUE); l.spot_size, l.spot_blend, l.shadow_soft_size = 2.6, .3, .05
+        l, o = lamp("beam", "SPOT", (s*.68, -.98, .66), (s*.05, -1, 0), (.90, .95, 1), 4*pi*TRUE); l.spot_size, l.spot_blend, l.shadow_soft_size = 2.6, .3, .05; o.visible_glossy = False      # wet ground mirrors the lamp you see, not this
         ray = node(l, "SeparateXYZ", {0: node(l, "TexCoord").outputs["Normal"]}).outputs
         ahead = node(l, "Math", {0: node(l, "Math", {0: ray[2], 1: -1}, operation="MULTIPLY").outputs[0], 1: .05}, operation="MAXIMUM").outputs[0]
         down = node(l, "Math", {0: node(l, "Math", {0: ray[1], 1: -1}, operation="MULTIPLY").outputs[0], 1: ahead}, operation="DIVIDE").outputs[0]
@@ -188,28 +187,56 @@ def build(api):
         power, op, ramp = road_light(l, .82, down, lambda op, ramp, d: op("MULTIPLY", ramp(d, .2, 1.2), op("MULTIPLY", .75, op("EXPONENT", op("DIVIDE", d, -1.2)))), 6)
         link(l, op("MULTIPLY_ADD", power, ramp(down, -.05, .08), .08), l.node_tree.nodes["Emission"].inputs["Strength"])
 
-    lamp_kind = {118: drl, 87: beam, 14: unlit, 16: unlit, 17: unlit, 18: chrome, 42: blade}      # the lamp parts tell themselves apart by polygon count
+    # Blinkers: a row of amber LEDs over each headlamp, one inside each tail lamp's outline, and the mirror repeaters. The car's "blinkers" property, 0 to 1, lights them all.
+    car = api["car"]; car["blinkers"] = 0.0; AMBER = (1, .20, .004)
+    def follow_blinkers(owner, path, full):
+        d = owner.driver_add(path).driver; v = d.variables.new(); v.name = "b"; v.targets[0].id = car; v.targets[0].data_path = '["blinkers"]'; d.expression = f"b * {full}"; api["blinks"].append(d)
+    led = mat("blinker", (.30, .20, .12), .12, coat=1); strip_ = mat("blinker strip", (.16, .13, .11), .25); put(strip_, Metallic=.8)
+    for m, full in ((led, 14), (strip_, 1.3)): put(m, Emission_Color=AMBER); follow_blinkers(bsdf(m)["Emission Strength"], "default_value", full)
+    for o in called("Object197"):                                                        # the channel between outline and centre: one LED every 15 degrees or so along it
+        c = np.array([p.center for p in o.data.polygons])+np.array(PIVOT); c = c[c[:, 0] > 0]; mid, half = (c.max(0)+c.min(0))/2, (c.max(0)-c.min(0))/2
+        t = np.arctan2((c[:, 2]-mid[2])/half[2], (c[:, 0]-mid[0])/half[0]); n = 26
+        for i in range(n):
+            near = np.abs((t-2*pi*i/n+pi) % (2*pi)-pi) < pi/n
+            if near.any(): ball("blinker led", led, tuple(c[near].mean(0)+(.002, .006, 0)), (.0055, .004, .0045))
+    for s in (-1, 1):                                                                    # inside the headlamp, then what each corner throws on the ground
+        for name, at, watts in (("blinker inner", (s*.765, -.475, .762), .35), ("blinker front", (s*.90, -.60, .76), 24), ("blinker rear", (s*.80, WHEELBASE+1.16, .82), 30)):
+            l = bpy.data.lights.new(name, "POINT"); l.color = AMBER; l.shadow_soft_size = .02 if "inner" in name else .06; follow_blinkers(l, "energy", watts)
+            o = bpy.data.objects.new(name, l); sc.collection.objects.link(o); o.parent = body; o.location = Vector(at)-PIVOT; o.visible_camera = o.visible_glossy = False
+
+    # The head lamps follow the car's "headlamps" property, 0 to 1: scene.py lets them flicker as the engine starts.
+    car["headlamps"] = 1.0
+    def dim(m_, socket):
+        source = socket.links[0].from_socket if socket.is_linked else socket.default_value
+        n = node(m_, "Math", {0: source, 1: 1}, operation="MULTIPLY"); link(m_, n.outputs[0], socket)
+        d = n.inputs[1].driver_add("default_value").driver; v = d.variables.new(); v.name = "h"; v.targets[0].id = car; v.targets[0].data_path = '["headlamps"]'; d.expression = "h"; api["blinks"].append(d)
+    api["dim"] = dim
+    for m_ in (drl, blade, beam): dim(m_, bsdf(m_)["Emission Strength"])
+    for l in bpy.data.lights:
+        if l.name.startswith("beam"): dim(l, l.node_tree.nodes["Emission"].inputs["Strength"])
+
+    lamp_kind = {118: drl, 87: beam, 14: led, 16: unlit, 17: unlit, 18: chrome, 42: blade}      # the lamp parts tell themselves apart by polygon count
     for o in called("Object167"):
-        slots = [white, red, drl, beam, unlit, blade, chrome, bowl, marker, high]; o.data.materials.clear()
+        slots = [white, red, drl, beam, unlit, blade, chrome, bowl, marker, high, led]; o.data.materials.clear()
         for m in slots: o.data.materials.append(m)
         for piece in islands(o.data):
             c = sum((p.center for p in piece), Vector())/len(piece)+PIVOT
             if c.y < .5: m = lamp_kind.get(len(piece), chrome)
-            elif c.y < 2: m = chrome                                                     # repeaters in the mirrors
+            elif c.y < 2: m = led                                                     # repeaters in the mirrors
             elif c.z < .5: m = marker
             elif c.z > 1.05: m = high
             else: m = bowl if len(piece) > 100 else white
             for p in piece: p.material_index = slots.index(m)
     for o in called("default028"):
-        o.data.materials.append(brake)
+        o.data.materials.append(centre)
         for piece in islands(o.data):
-            for p in piece: p.material_index = int(len(piece) < 50)                      # the loop is the running light, the leaf inside it the brake light
+            for p in piece: p.material_index = int(len(piece) < 50)                      # the outline is the running and brake light, the leaf inside it stays dark
     for o in parts:
         n = o.name
         if n.startswith("cls Object030"): o.data.materials[0] = blade
         elif n.startswith(("cls Kar_skl001", "cls Object190")): o.data.materials[0] = clear
         elif n.startswith("cls Kar_skl006"): o.data.materials[0] = ruby
-        elif n.startswith("cls Object197"): o.data.materials[0] = bowl
+        elif n.startswith("cls Object197"): o.data.materials[0] = strip_
         elif n.startswith(("cls default006_GLASS", "cls Kar_skl_GLASS", "cls DLZ_skl", "cls DLP_skl")): o.data.materials[0] = tinted
         elif "_MCLS_tex" in n: o.data.materials[0] = cabin
         elif "_caliper" in n: o.data.materials[0] = caliper

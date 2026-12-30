@@ -95,7 +95,7 @@ const near1 = (list, by) => list.every(v => Math.abs(v - 1) < by);
 
 async function viewport(width, height, deviceScaleFactor = 1) {
   const { page, errors, close } = await open(width, height, { deviceScaleFactor }), snap = name => page.screenshot({ path: `${dir}/${width}-${name}.png` });
-  await parkedUp(page); await page.waitForLoadState('networkidle');
+  await parkedUp(page); await page.waitForLoadState('networkidle'); await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));   // the recorder is a screen update behind
   const arrival = (await page.evaluate(() => log.painted)).map(p => p[0]), heading = await page.evaluate(() => new DOMMatrix(getComputedStyle(document.querySelector('h1')).transform).e);
   await snap('parked');
   // The heading over the parked car, then over the drive-in, painted by hand because it does not stop for screenshots.
@@ -162,6 +162,25 @@ async function handOver() {                                     // scrolling whi
   const { painted, from } = await page.evaluate(() => log), f = painted.map(p => p[0]), jump = Math.max(...f.slice(1).map((n, i) => n - f[i])), took = painted.find(p => p[0] >= PARKED)[1] - from;
   report('scrolling early', { 'hurries': took < 1300, 'no jump, no step back': jump <= 12 && f.every((n, i) => !i || n > f[i - 1]), 'ends where the scroll is': Math.abs(end - PARKED - .4 * (LAST - PARKED)) <= 1 }, `parked ${Math.round(took)} ms after the scroll, largest step ${jump} frames`); await close();
 }
+async function blinkers() {                                     // they flash while the car waits, stop on the first scroll and start again back at the top
+  const { page, close } = await open(1440, 900); await parkedUp(page); await page.waitForLoadState('networkidle');
+  const watch = ms => page.evaluate(ms => new Promise(done => {
+    const seen = [], end = performance.now() + ms, c = document.querySelector('#pin canvas'); const look = now => { seen.push(+c.dataset.blink); now < end ? requestAnimationFrame(look) : done({ low: Math.min(...seen), high: Math.max(...seen), flashes: seen.filter((v, i) => i && v > .5 && seen[i - 1] <= .5).length }); }; requestAnimationFrame(look);
+  }), ms);
+  const waiting = await watch(3500); await page.waitForFunction(() => document.querySelector('#pin canvas').dataset.blink === '1.00'); await page.screenshot({ path: `${dir}/blink-on.png` });
+  await page.waitForFunction(() => document.querySelector('#pin canvas').dataset.blink === '0.00'); await page.screenshot({ path: `${dir}/blink-off.png` });
+  await page.evaluate(() => scrollTo(0, 60)); await page.waitForTimeout(100); const moving = await watch(1500); await scrub(page, 0); const back = await watch(1500);
+  report('blinkers', { 'flash while it waits': waiting.low === 0 && waiting.high === 1 && waiting.flashes >= 4 && waiting.flashes <= 6, 'off once scrolling': moving.high === 0, 'on again at the top': back.high === 1 }, `${waiting.flashes} flashes in 3.5 s`); await close();
+}
+async function weather() {                                      // rain keeps falling while nothing scrolls, is over where the page's plain ground takes on, and falls again in the closing scene
+  const { page, close } = await open(1440, 900); await parkedUp(page); await page.waitForLoadState('networkidle');
+  const wet = pin => page.evaluate(async pin => {
+    const c = document.querySelector(pin + ' .rain'), read = () => c.getContext('2d').getImageData(0, 0, c.width, c.height).data.filter((_, i) => i % 4 === 3), a = read(); await new Promise(done => setTimeout(done, 200)); const b = read();
+    return { drawn: b.filter(v => v).length / b.length, moved: a.filter((v, i) => !v !== !b[i]).length / b.length };
+  }, pin);
+  const waiting = await wet('#pin'); await scrub(page, .6); const low = await wet('#pin'); await scrub(page, 1); const end = await wet('#pin'); await scrub(page, .5, 'footer'); const road = await wet('footer');
+  report('rain', { 'falls while it waits': waiting.drawn > .001 && waiting.moved > .001, 'stays light': waiting.drawn < .05 && low.drawn < .05, 'and at the launch': low.moved > .001, 'over by the last frame': end.drawn === 0, 'falls on the road out': road.moved > .001 }, `covers ${[waiting, low, road].map(r => (r.drawn * 100).toFixed(1)).join('/')}% of the picture`); await close();
+}
 async function closing() {                                      // the skip link, the tail-lamp links, and the drive-off under a flick and a nudge
   const { page, close } = await open(1440, 900); await parkedUp(page); await page.click('header a[href="#contact"]'); await page.waitForTimeout(600);
   const seen = await page.locator('footer li a').first().boundingBox(); await page.waitForLoadState('networkidle');
@@ -218,7 +237,7 @@ async function smooth() {                                       // both ways thr
   report('smoothness', { 'screen keeps up': r.p95 < 25 && r.drive < 25, 'most frames shown': r.frames > (LAST - PARKED) * .8, 'bounded memory': r.peak < 200 }, `95% of updates within ${r.p95.toFixed(1)} ms (drive-in ${r.drive.toFixed(1)}), worst ${r.worst.toFixed(0)}, ${r.frames} frames painted, ${r.peak.toFixed(0)} MB decoded at most`); await close();
 }
 try {
-  await slow(); await smooth(); await handOver(); await closing();                                 // timed, so on their own
+  await slow(); await smooth(); await handOver(); await blinkers(); await weather(); await closing();                                 // timed, so on their own
   await Promise.all([reload(), reduced(), noOutro(), plain('no script', { javaScriptEnabled: false }), plain('no marks.json', {}, page => page.route('**/marks.json', r => r.fulfill({ status: 404 })))]);
   await Promise.all([[390, 844, 2], [768, 1024], [1440, 900], [1920, 1080], [2560, 1080]].map(a => viewport(...a)));
 } finally { await browser.close(); }

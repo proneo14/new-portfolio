@@ -30,6 +30,7 @@
   footer { padding: 64px 24px 64px var(--left); }
   #projects { padding: 0 24px 65vh var(--left); overflow-x: clip; }
   .contact ul { display: flex; flex-wrap: wrap; gap: 12px 36px; margin-top: 28px; padding: 0; list-style: none; }
+  .credit { margin-top: 28px; font-size: 14px; }
   /* The projects stand in a row of bays: lines between them, one line along the end. */
   .lot { position: relative; max-width: 1080px; margin-top: 40px; }
   .cards { display: grid; }
@@ -46,10 +47,11 @@
 
   /* Without script the page above is all there is. With it, the pictures are pinned behind the text.
      A pin is taller than the screen; its extra height is the scroll distance that drives its frames. */
-  .live #pin { position: relative; height: 450svh; }
+  .live #pin { position: relative; height: 540svh; }
   .live .pinned { height: 575svh; padding: 0; }
   .live #pin .stage, .live .pinned .stage { display: block; position: sticky; top: 0; height: 100svh; overflow: clip; }
   .stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .stage canvas.rain { mix-blend-mode: color-dodge; }                /* drops show where there is light to catch, as real ones do */
   .live header, .live .pinned .contact { overflow: clip; }
   .live header { position: absolute; z-index: 2; inset: 0 0 auto; padding-bottom: 96px; }
   .live header::before, .live .pinned .contact::before { content: ""; position: absolute; z-index: -1; inset: 0 auto 0 0; width: 1100px;     /* dark enough for a lamp behind the words */
@@ -115,6 +117,7 @@
 <footer id="contact">
   <div class="contact"><h2 class="bay">Contact</h2>
     <ul><li><a href="#">Email</a></li><li><a href="#">GitHub</a></li><li><a href="#">LinkedIn</a></li></ul>
+    <p class="credit">Car model: <a href="https://sketchfab.com/3d-models/mersedes-cls-63-wwwvecarzcom-a5e6b676eb484211bf13d9fa48bb2c51">Mersedes CLS 63 by vecarz</a>, <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>, modified.</p>
   </div>
   <div class="stage" aria-hidden="true"><canvas></canvas></div>
 </footer>
@@ -129,12 +132,14 @@ const view = [1600, 900], cover = (w, h) => Math.max(w / view[0], h / view[1]); 
 // A pinned canvas whose frames follow the scroll. The first data.intro frames play by themselves instead, once.
 // anchor(progress) says which part a wide screen sees when it crops the frames: 0 the top, 1 the bottom.
 // shortest is the least time (ms) the scrolled part may take end to end, however hard the page is flicked.
+// blink: while it waits at the parked frame, flash between that and the one before it, which has the blinkers lit.
 // Files stay compressed; only the frames around the current one are decoded, off the main thread.
-function sequence(pin, folder, data, { anchor, shortest = 750, onframe = () => {} }) {
+function sequence(pin, folder, data, { anchor, shortest = 750, blink = false, onframe = () => {} }) {
   const canvas = pin.querySelector('.stage canvas'), stage = canvas.parentNode, ctx = canvas.getContext('2d');
   const last = data.frames.length - 1, parked = data.intro ?? 0, born = performance.now();   // times are in ms
   let shown = 0, to = 0, direction = 1, speed = 0, arriving = !still && parked > 0, playing = false, near = false, queued = false, before = 0;
-  let set, old, painted, first;
+  const lit = blink && !still && parked ? parked - 1 : -1;
+  let set, old, painted, first, waiting = 0, timer, glow = 0;
 
   function open(size) {
     if (set?.size === size) return;
@@ -143,7 +148,7 @@ function sequence(pin, folder, data, { anchor, shortest = 750, onframe = () => {
     if (!still) {
       // Ever finer steps, so scrolling works early and sharpens as frames arrive.
       const rest = [8, 4, 2, 1].flatMap(step => data.frames.map((_, i) => i).filter(i => i > parked && i % step === 0));
-      s.queue = [...new Set([...(arriving ? [0, parked, ...Array(parked).keys()] : [Math.round(shown), parked]), last, ...rest])];
+      s.queue = [...new Set([...(arriving ? [0, parked, ...Array(parked).keys()] : [Math.round(shown), parked]), ...(lit < 0 ? [] : [lit]), last, ...rest])];
     }
     fetchAll(s, 5);
   }
@@ -181,17 +186,25 @@ function sequence(pin, folder, data, { anchor, shortest = 750, onframe = () => {
       shown = Math.abs(gap) < .3 ? to : shown + Math.sign(gap) * step;
     }
     speed = Math.abs(shown - from) / ms; if (shown !== from) direction = Math.sign(shown - from);
-    if (near && set) paint();
+    const next = flash(now);
+    if (near && set) paint(next.level);
     onframe({ shown, parked, finished: painted === last || box.bottom <= 0 });
     const moving = arriving || shown !== to;
-    before = moving ? now : 0; if (moving) request();
+    before = moving ? now : 0; if (moving) request(); else if (next.wait >= 0) timer = setTimeout(request, next.wait);
+  }
+  // How bright the blinkers are now, and the ms until that changes: 90 fading, 260 dark, 60 rising, 290 lit.
+  function flash(now) {
+    clearTimeout(timer);
+    if (arriving || !near || shown !== parked || to !== parked || !set?.pictures.has(lit)) { waiting = 0; return { level: 0, wait: -1 }; }
+    const t = (now - (waiting ||= now)) % 700;
+    return t < 90 ? { level: 1 - t / 90, wait: 0 } : t < 350 ? { level: 0, wait: 350 - t } : t < 410 ? { level: (t - 350) / 60, wait: 0 } : { level: 1, wait: 700 - t };
   }
   // End the drive-in, or skip it.
   function land(at) {
     shown = at; if (!arriving) return;
     arriving = false; if (!set) return;
-    set.queue = [...new Set([Math.round(at), ...set.queue.filter(i => i >= parked)])].filter(i => !set.files.has(i));
-    for (const i of set.files.keys()) if (i < parked) set.files.delete(i);
+    set.queue = [...new Set([Math.round(at), ...set.queue.filter(i => i >= parked || i === lit)])].filter(i => !set.files.has(i));
+    for (const i of set.files.keys()) if (i < parked && i !== lit) set.files.delete(i);
   }
   function arrive(to, ms) {
     if (!playing) {
@@ -213,25 +226,28 @@ function sequence(pin, folder, data, { anchor, shortest = 750, onframe = () => {
     const closer = i => i === painted || Math.abs(i - want) < Math.abs((painted ?? Infinity) - want);
     return [...s.pictures.keys()].filter(i => ok(i) && (settled ? closer(i) : onTheWay(i))).sort((a, b) => Math.abs(a - want) - Math.abs(b - want))[0];
   }
-  function paint() {
+  function paint(level) {
     const want = Math.round(shown), ok = i => arriving || i >= parked, [w, h] = sizes[set.size];
     const ahead = i => (i - want) * direction, cost = i => ahead(i) < 0 ? -3 * ahead(i) : ahead(i);
-    const keep = [...set.files.keys()].filter(ok).sort((a, b) => cost(a) - cost(b)).slice(0, Math.floor(MEMORY / (w * h * 4)));
-    drop(set, keep);
+    const keep = [...set.files.keys()].filter(i => ok(i) || (i === lit && to === parked)).sort((a, b) => cost(a) - cost(b)).slice(0, Math.floor(MEMORY / (w * h * 4)));
+    let i = nearest(set, want, ok), from = set;
+    drop(set, [...keep, i]);                                                   // a picture that was decoded a little late is still shown
     // Start with the frames that will still be needed when a decode (about 50 ms) is done.
     const late = i => ahead(i) < Math.min(speed * 50, 3);
     for (const i of [...keep].sort((a, b) => late(a) - late(b))) if (set.busy.size < 3 && !set.pictures.has(i) && !set.busy.has(i)) decode(set, i);
-    let i = nearest(set, want, ok), from = set;
     if (i !== undefined) { drop(old); old = null; } else if (old) { from = old; i = nearest(old, want, ok); }
-    if (i === undefined || (painted === i && canvas.dataset.size === from.size)) return;
+    if (i !== parked || from !== set) level = 0;
+    if (i === undefined || (painted === i && canvas.dataset.size === from.size && glow === level)) return;
     const img = from.pictures.get(i), k = cover(canvas.width, canvas.height) * view[1] / img.height;
-    ctx.drawImage(img, (canvas.width - img.width * k) / 2, (canvas.height - img.height * k) * anchor(Math.max(i - parked, 0) / (last - parked)), img.width * k, img.height * k);
-    painted = i; canvas.dataset.frame = i; canvas.dataset.size = from.size;
+    const at = [(canvas.width - img.width * k) / 2, (canvas.height - img.height * k) * anchor(Math.max(i - parked, 0) / (last - parked)), img.width * k, img.height * k];
+    ctx.imageSmoothingQuality = 'high'; ctx.drawImage(img, ...at);
+    if (level) { ctx.globalAlpha = level; ctx.drawImage(set.pictures.get(lit), ...at); ctx.globalAlpha = 1; }
+    painted = i; glow = level; canvas.dataset.blink = level.toFixed(2); canvas.dataset.frame = i; canvas.picture = { i, tall: from.size === 'tall', at: at.map(v => v / canvas.width * stage.clientWidth) }; canvas.dataset.size = from.size;
   }
   function resize() {
     if (!near) return;
     const w = stage.clientWidth, h = stage.clientHeight, k = cover(w, h), dpr = Math.min(devicePixelRatio, 2);
-    const size = w / h <= .62 ? 'tall' : view[0] * k * dpr > 2100 ? '1440' : '1080';
+    const size = w / h <= .62 ? 'tall' : view[0] * k * dpr > 1500 ? '1440' : '1080';
     const scale = Math.min(dpr, sizes[size][1] / (view[1] * k)), cw = Math.round(w * scale), ch = Math.round(h * scale);   // no finer than the frames
     if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; painted = undefined; }
     open(size); request();
@@ -242,6 +258,47 @@ function sequence(pin, folder, data, { anchor, shortest = 750, onframe = () => {
   new IntersectionObserver(seen => { near = seen.at(-1).isIntersecting; near ? resize() : (drop(set), drop(old)); }, { rootMargin: '60% 0px' }).observe(pin);
   return request;
 }
+
+// Light rain over a sequence, drawn live so that it keeps falling while the picture waits. `views` has the render's camera for every frame, plus
+// spots on the ground with the frames at which each comes into sight or leaves it. rate(i) is how much of the rain falls at frame i, 0 to 1.
+function rain(pin, views, rate) {
+  const stage = pin.querySelector('.stage'), frames = stage.querySelector('canvas'), canvas = stage.appendChild(document.createElement('canvas')), ctx = canvas.getContext('2d');
+  canvas.className = 'rain';
+  const BOX = [14, 14, 9], FALL = [.7, .3, -8.5], mod = (a, b) => (a % b + b) % b, dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const drops = Array.from({ length: 700 }, () => BOX.map(b => Math.random() * b)), beat = Array.from({ length: 700 }, () => [Math.random() * 9, .7 + Math.random() * 1.3]);
+  const RING = Array.from({ length: 13 }, (_, n) => [Math.cos(n * Math.PI / 6), Math.sin(n * Math.PI / 6)]), light = ['#ffffff26', '#ffffff40', '#ffffff66'];
+  let queued = false;
+  function draw(now) {
+    queued = false;
+    const box = pin.getBoundingClientRect(), p = frames.picture, w = stage.clientWidth, h = stage.clientHeight, view = p && views[p.tall ? 'tall' : 'wide'];
+    if (box.bottom <= 0 || box.top >= innerHeight) return ctx.clearRect(0, 0, canvas.width, canvas.height);        // the observer starts it again
+    queued = true; requestAnimationFrame(draw); if (!view) return;
+    const dpr = Math.min(devicePixelRatio, 1.5), cw = Math.round(w * dpr), ch = Math.round(h * dpr);
+    if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }
+    const c = view.cam[p.i], eye = c.slice(0, 3), right = c.slice(3, 6), up = c.slice(6, 9), ahead = [up[1] * right[2] - up[2] * right[1], up[2] * right[0] - up[0] * right[2], up[0] * right[1] - up[1] * right[0]];
+    const [x0, y0, pw, ph] = p.at, amount = rate(p.i), t = now / 1000;
+    const project = q => { const v = [q[0] - eye[0], q[1] - eye[1], q[2] - eye[2]], z = dot(v, ahead); return z < .5 ? null : [x0 + pw / 2 + dot(v, right) / z * c[9] * ph, y0 + ph * (1 - c[10] - dot(v, up) / z * c[9]), z]; };
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h); ctx.lineCap = 'round';
+    const paths = light.map(() => new Path2D()), corner = eye.map((e, i) => e + ahead[i] * 6.5 - BOX[i] / 2);
+    for (const d of drops.slice(0, drops.length * amount)) {
+      const q = d.map((v, i) => corner[i] + mod(v + FALL[i] * t - corner[i], BOX[i])); if (q[2] < 0) continue;
+      const a = project(q), b = a && project(q.map((v, i) => v - FALL[i] * .018)); if (!b) continue;
+      const path = paths[a[2] < 3 ? 0 : a[2] < 7 ? 1 : 2]; path.moveTo(a[0], a[1]); path.lineTo(b[0], b[1]);      // the closest are out of focus, so fainter and wider
+    }
+    paths.forEach((path, i) => { ctx.strokeStyle = light[i]; ctx.lineWidth = [2.2, 1.4, 1][i]; ctx.stroke(path); });
+    const rings = light.map(() => new Path2D());
+    view.spots.forEach(([x, y, wet, flips], n) => {
+      if (n % 100 >= amount * 100 || !(flips.filter(f => f <= p.i).length % 2)) return;
+      const [phase, period] = beat[n % beat.length], life = wet ? .75 : .22, age = mod(t + phase, period * (wet ? 2 : 1)) / life; if (age > 1) return;
+      const r = wet ? .015 + .15 * age : .01 + .03 * age, path = rings[age < .3 ? 2 : age < .65 ? 1 : 0];
+      RING.forEach(([a, b], k) => { const s = project([x + a * r, y + b * r, 0]); if (s) path[k ? 'lineTo' : 'moveTo'](s[0], s[1]); });
+    });
+    rings.forEach((path, i) => { ctx.strokeStyle = light[i]; ctx.lineWidth = 1.2; ctx.stroke(path); });
+    canvas.dataset.rain = amount.toFixed(2);
+  }
+  new IntersectionObserver(seen => { if (seen.at(-1).isIntersecting && !queued) { queued = true; requestAnimationFrame(draw); } }).observe(pin);
+}
+const live = name => fetch(name).then(r => r.ok ? r.json() : null).catch(() => null);
 
 async function burnout() {
   const main = $('main'), pin = $('#pin'), stage = $('#pin .stage'), marks = $('#marks'), bendCanvas = $('#marks canvas'), strips = document.querySelectorAll('#marks i');
@@ -292,13 +349,15 @@ async function burnout() {
     marks.style.visibility = finished ? '' : 'hidden';
     marks.style.setProperty('--tip', tip + 'px');
   }
-  const request = sequence(pin, 'f', data, { onframe, anchor: progress => .5 + progress / 2 });   // the bottom edge has to be in view by the end
+  if (!still) Promise.all([live('live.json'), live('live-tall.json')]).then(([wide, tall]) => rain(pin, { wide, tall }, i => Math.min(1, (data.frames.length - 1 - i) / 10)));   // over by the last frame, where the page's plain ground takes on
+  const request = sequence(pin, 'f', data, { onframe, blink: true, anchor: progress => .5 + progress / 2 });   // the bottom edge has to be in view by the end
   new ResizeObserver(layout).observe(main); addEventListener('resize', layout);
 }
 async function outro() {
   const data = await fetch('outro.json').then(r => r.ok ? r.json() : null);
   if (!data?.frames?.length) return;
-  $('footer').classList.add('pinned'); sequence($('footer'), 'f2', data, { anchor: () => 0, shortest: 2600 });   // its top edge meets the page
+  $('footer').classList.add('pinned'); sequence($('footer'), 'f2', data, { anchor: () => 0, shortest: 2600 });
+  if (!still) live('live-f2.json').then(view => rain($('footer'), { wide: view, tall: view }, i => Math.min(1, i / 10)));   // its top edge meets the page
 }
 new IntersectionObserver((seen, watch) => {
   if (seen.some(e => e.isIntersecting)) { $('.lot').classList.add('lit'); watch.disconnect(); }

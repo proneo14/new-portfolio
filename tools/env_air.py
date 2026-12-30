@@ -66,7 +66,7 @@ def build(api):
         nt.links.new(value, nt.nodes["Emission"].inputs["Strength"])
         o = bpy.data.objects.new("haze lamp", l); sc.collection.objects.link(o); o.parent = parent; o.location = Vector(at)-(PIVOT if parent else Vector())
         o.rotation_euler = Vector(aim).to_track_quat("-Z", "Z").to_euler(); o.light_linking.receiver_collection = only; o.light_linking.blocker_collection = clear; return l
-    for s in (-1, 1): lamp((s*.70, -.66, .69), (s*.26, -1, -.02), 800, 50, (.86, .93, 1), (1.1, 3.4), 11, body)
+    for s in (-1, 1): l = lamp((s*.70, -.66, .69), (s*.26, -1, -.02), 800, 50, (.86, .93, 1), (1.1, 3.4), 11, body); api["dim"](l, l.node_tree.nodes["Emission"].inputs["Strength"])
     tails = [lamp((s*.76, WHEELBASE+.95, .84), (s*.2, 1, -.05), 0, 115, (1, .04, .02), (0, .6), 5, body) for s in (-1, 1)]
     # Broad warm shafts under the street lamps on the right. The left stays clear for the heading. They flicker with their lamp.
     for o in [o for o in sc.objects if o.type == "LIGHT" and o.data.name.startswith("lot lamp") and o.location.x > 0]:
